@@ -174,7 +174,7 @@ release; "Changed" and "Fixed" below are against that candidate.
   killed its other sessions from a read-only transaction). It also blocks
   `IS DOCUMENT` and `XMLTABLE` reaching libxml2 and `OPERATOR()` into any
   schema, and refuses statements with more than 64 brackets before sqlglot's
-  quadratic subscript parse. The suite has 119 statements, all blocked.
+  quadratic subscript parse. The suite has 131 statements, all blocked.
 - Every base image in the Dockerfiles and `compose.yaml` is pinned by digest.
   Every image built here runs as a non-root user, and the API container runs
   with a read-only root filesystem, no capabilities and `no-new-privileges`.
