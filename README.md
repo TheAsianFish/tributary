@@ -683,19 +683,20 @@ Planned next, in this order ([PLAN.md](PLAN.md), "Evolution round 3"):
   The kill test aimed at two windows. This one kills a warehouse batch at
   each point between two of its writes (offsets logged, between partition
   commits, before and after the sink's progress row, after Spark's commit)
-  and predicts the replay at each. One of them is expected to hide a lost
-  late event from the `stream_loss` check: the batch's loss counters are
-  written after Spark's commit, and a batch that never records them is
-  invisible to the check and to reconciliation.
+  and predicts the replay at each. One of them hides a lost late event from
+  the `stream_loss` check, as a trial run showed: the batch's loss counters
+  are written after Spark's commit, and a batch that never records them is
+  invisible to the check and to reconciliation. The milestone closes that.
 - **M15, a live showcase** on GitHub Pages: pick a recorded crash point and
   watch the batch recover on a timeline, and walk the 40 warehouse questions
   by whether the two prompts agreed. It replays committed recordings and
   says so.
 - **M16, tell the repair what PostgreSQL said.** Repairs are 131 of the 562
   recorded BIRD calls and buy one question in 100. The repair message drops
-  PostgreSQL's hint, so the model is told a column does not exist and not
-  which one does. Two settings, measured on the chains that start with an
-  unknown column, under a rule written down first.
+  PostgreSQL's hint, and PostgreSQL has one for only 15 of the 48 failing
+  statements, while the catalog names an owning table for 44. Two settings,
+  the hint and the owning tables, measured on whether the repaired query
+  runs, under a rule written down first.
 
 After those:
 
