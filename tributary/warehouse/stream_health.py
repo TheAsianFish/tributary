@@ -24,13 +24,26 @@ back. So, for the warehouse query:
   exceed ``TRIBUTARY_STREAM_MAX_REJECTED_FRACTION`` of the input (default 0.1%:
   one bad record among thousands is the producer's problem, a steady share is
   the pipeline's);
+- ``fail`` too when a stretch of the topic that no pass has covered was read by
+  batches with no counters on record, a **recording gap** (next paragraph);
 - ``pass`` otherwise, with the counts in ``details``;
 - no check at all for a query with no batch in the window.
 
-With no pass on record this is exactly the check before reconciliation existed:
+The counters are the last of a batch's writes: the progress listener records them
+after Spark has committed the batch. If the job dies in between, or that one write
+fails, the batch is never replayed and its counters never exist, and a sum over the
+recorded batches cannot tell "dropped nothing" from "nobody knows". The offsets can:
+each recorded batch must start where the one before it ended. A stretch between two
+recorded batches of the current streaming query is a :class:`RecordingGap`. How many
+rows it dropped is unknown, so gaps are counted on their own, never as dropped rows,
+and a pass settles them the same way. A gap shows once a later batch is recorded:
+a job that dies there and reads nothing more leaves nothing to compare with.
+
+With no pass on record this is otherwise the check before reconciliation existed:
 every dropped row counts. The lake query's drops are never covered (a pass judges
 PostgreSQL, and nothing writes back to Iceberg), so its check still fails on the
-counter; the per-hour PostgreSQL-against-Iceberg reconciliation names the gap.
+counter (or on a recording gap, until it leaves the window); the per-hour
+PostgreSQL-against-Iceberg reconciliation names what the lake lacks.
 
 The warehouse query's check targets ``raw.recentchange``, which every mart is
 built from, so an answer's provenance names it when it fails; the lake query's
@@ -43,6 +56,7 @@ import sys
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Protocol
 
 import psycopg
 import structlog
@@ -90,6 +104,42 @@ STILL_MISSING_SQL = (
     " AND NOT EXISTS (SELECT 1 FROM raw.recentchange c WHERE c.event_id = m.event_id)"
     " GROUP BY r.query"
 )
+# The window's recorded batches of each query's current streaming query (its newest
+# report's query_id: a reset checkpoint starts a new one, whose offsets restart), with
+# where the batch before each ended. Only the rows that do not start there come back,
+# and the window's first, whose predecessor is older than the window.
+CHAIN_SQL = (
+    "WITH recorded AS (SELECT query, batch_id, query_id, start_offsets, end_offsets, reported_at"
+    " FROM ops.stream_progress WHERE input_rows IS NOT NULL AND end_offsets IS NOT NULL"
+    " AND committed_at >= %s AND committed_at <= %s),"
+    " current AS (SELECT DISTINCT ON (query) query, query_id FROM recorded"
+    " ORDER BY query, reported_at DESC NULLS LAST, batch_id DESC),"
+    " chain AS (SELECT r.*, lag(r.batch_id) OVER w AS previous_id,"
+    " lag(r.end_offsets) OVER w AS previous_end FROM recorded r JOIN current c"
+    " ON c.query = r.query AND c.query_id IS NOT DISTINCT FROM r.query_id"
+    " WINDOW w AS (PARTITION BY r.query ORDER BY r.batch_id))"
+    " SELECT query, batch_id, query_id, start_offsets, reported_at, previous_id, previous_end"
+    " FROM chain WHERE previous_id IS NULL OR start_offsets IS DISTINCT FROM previous_end"
+    " ORDER BY query, batch_id"
+)
+BEFORE_SQL = (
+    "SELECT batch_id, end_offsets FROM ops.stream_progress"
+    " WHERE query = %s AND batch_id < %s AND query_id IS NOT DISTINCT FROM %s"
+    " AND input_rows IS NOT NULL AND end_offsets IS NOT NULL ORDER BY batch_id DESC LIMIT 1"
+)
+
+
+class OffsetSpan(Protocol):
+    """A stretch of the topic a query read, and when that was recorded."""
+
+    @property
+    def query(self) -> str: ...
+    @property
+    def start_offsets(self) -> Offsets | None: ...
+    @property
+    def end_offsets(self) -> Offsets | None: ...
+    @property
+    def reported_at(self) -> datetime | None: ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -118,7 +168,44 @@ class PassWindow:
     """When the pass was recorded, by the database clock."""
 
 
-def covers(window: PassWindow, batch: DroppedBatch) -> bool:
+@dataclass(frozen=True, slots=True)
+class RecordingGap:
+    """Offsets the query read in batches whose loss counters were never recorded."""
+
+    query: str
+    before_batch: int
+    """The recorded batch the gap was seen from: it does not start where the last one ended."""
+    after_batch: int | None
+    """The recorded batch before the gap; None when the query's first batches are missing."""
+    start_offsets: Offsets
+    end_offsets: Offsets
+    reported_at: datetime | None = None
+    """When ``before_batch`` was recorded: until then the gap could not be seen."""
+
+    @property
+    def records(self) -> int:
+        """The records in the gap. How many of them were dropped is not known."""
+        return sum(
+            max(0, end - self.start_offsets.get(topic, {}).get(p, 0))
+            for topic, ends in self.end_offsets.items()
+            for p, end in ends.items()
+        )
+
+
+def gap_between(previous_end: Offsets | None, start: Offsets | None) -> tuple[Offsets, Offsets]:
+    """The offsets between a recorded batch's end and the next one's start, ``[from, to)``
+    per partition (equal where nothing is missing). No previous batch, or a partition it
+    did not have yet, counts from offset 0; no start is a query's first batch: no gap."""
+    ends = previous_end or {}
+    begin: Offsets = {}
+    to: Offsets = {}
+    for topic, partitions in (start or {}).items():
+        to[topic] = dict(partitions)
+        begin[topic] = {p: min(ends.get(topic, {}).get(p, 0), o) for p, o in partitions.items()}
+    return begin, to
+
+
+def covers(window: PassWindow, batch: OffsetSpan) -> bool:
     """Whether the pass read every offset the batch read (and judged the same query).
 
     A batch recorded before offsets were (no end offsets) is never covered. One
@@ -153,8 +240,8 @@ def covers(window: PassWindow, batch: DroppedBatch) -> bool:
     return True
 
 
-def uncovered(batches: Iterable[DroppedBatch], passes: Sequence[PassWindow]) -> list[DroppedBatch]:
-    """The batches with dropped rows that no pass has covered."""
+def uncovered[S: OffsetSpan](batches: Iterable[S], passes: Sequence[PassWindow]) -> list[S]:
+    """The batches with dropped rows, or the recording gaps, that no pass has covered."""
     return [b for b in batches if not any(covers(p, b) for p in passes)]
 
 
@@ -191,6 +278,12 @@ class WindowCounts:
     """Events a pass in the window found missing that are still not in the table."""
     passes: int = 0
     """Reconciliation passes of this query in the window."""
+    gaps: int = 0
+    """Recording gaps no pass has covered."""
+    gap_records: int = 0
+    """Records read in them, of which an unknown number were dropped."""
+    covered_gaps: int = 0
+    """Recording gaps a reconciliation pass has read and settled."""
 
     @property
     def rejected_rows(self) -> int:
@@ -221,6 +314,12 @@ def evaluate(
             f"{counts.uncovered_dropped} rows dropped by the watermark{covered}"
             f" (allowed {thresholds.max_dropped_rows})"
         )
+    if counts.gaps:
+        reasons.append(
+            f"{counts.gap_records} records were read in batches whose loss counters were"
+            f" never recorded ({counts.gaps} gap{'s' if counts.gaps > 1 else ''} in the recorded"
+            " offsets) and no reconciliation pass has covered them"
+        )
     if counts.still_missing:
         reasons.append(
             f"{counts.still_missing} events a reconciliation pass found missing"
@@ -237,7 +336,10 @@ def evaluate(
         check_type=CHECK_TYPE,
         target=TARGETS.get(counts.query, counts.query),
         status=status,
-        failures=counts.uncovered_dropped + counts.still_missing + counts.rejected_rows,
+        failures=counts.uncovered_dropped
+        + counts.gaps
+        + counts.still_missing
+        + counts.rejected_rows,
         details={
             "message": "; ".join(reasons) if reasons else None,
             "window_hours": window.total_seconds() / 3600,
@@ -246,6 +348,9 @@ def evaluate(
             "dropped_by_watermark": counts.dropped_by_watermark,
             "covered_dropped": counts.covered_dropped,
             "uncovered_dropped": counts.uncovered_dropped,
+            "recording_gaps": counts.gaps,
+            "recording_gap_records": counts.gap_records,
+            "covered_recording_gaps": counts.covered_gaps,
             "reconcile_passes": counts.passes,
             "still_missing": counts.still_missing,
             "malformed_rows": counts.malformed_rows,
@@ -279,6 +384,35 @@ def dropped_batches(
     ]
 
 
+def recording_gaps(
+    conn: psycopg.Connection[TupleRow], start: datetime, end: datetime
+) -> list[RecordingGap]:
+    """The gaps before each batch committed in ``[start, end]``, per query, within its
+    current streaming query. The window's first batch is compared with the last one
+    recorded before the window, so the window's edge is never a gap; with none, the
+    query's first batches are missing and the gap starts at offset 0."""
+    gaps = []
+    for r in conn.execute(CHAIN_SQL, (start, end)).fetchall():
+        query, batch_id, query_id = str(r[0]), int(r[1]), r[2]
+        previous_id, previous_end = r[5], r[6]
+        if previous_id is None:
+            before = conn.execute(BEFORE_SQL, (query, batch_id, query_id)).fetchone()
+            if before is not None:
+                previous_id, previous_end = before
+        begin, to = gap_between(_offsets(previous_end), _offsets(r[3]))
+        gap = RecordingGap(
+            query=query,
+            before_batch=batch_id,
+            after_batch=None if previous_id is None else int(previous_id),
+            start_offsets=begin,
+            end_offsets=to,
+            reported_at=r[4] if isinstance(r[4], datetime) else None,
+        )
+        if gap.records:
+            gaps.append(gap)
+    return gaps
+
+
 def pass_windows(conn: psycopg.Connection[TupleRow], since: datetime) -> list[PassWindow]:
     """Every reconciliation pass that finished at or after ``since``."""
     windows = []
@@ -309,6 +443,7 @@ def window_counts(conninfo: str, start: datetime, end: datetime) -> list[WindowC
     with psycopg.connect(conninfo, autocommit=True) as conn:
         rows = conn.execute(WINDOW_SQL, (start, end)).fetchall()
         dropped = dropped_batches(conn, start, end)
+        gaps = recording_gaps(conn, start, end)
         passes = pass_windows(conn, start)
         exists = conn.execute("SELECT to_regclass('raw.recentchange') IS NOT NULL").fetchone()
         missing: dict[str, int] = {}
@@ -316,6 +451,7 @@ def window_counts(conninfo: str, start: datetime, end: datetime) -> list[WindowC
             for query, n in conn.execute(STILL_MISSING_SQL, (start, end)).fetchall():
                 missing[str(query)] = int(n)
     left = uncovered(dropped, passes)
+    open_gaps = uncovered(gaps, passes)
     covered: dict[str, int] = {}
     for b in dropped:
         covered[b.query] = covered.get(b.query, 0) + b.dropped
@@ -335,20 +471,28 @@ def window_counts(conninfo: str, start: datetime, end: datetime) -> list[WindowC
             covered_dropped=covered.get(str(r[0]), 0),
             still_missing=missing.get(str(r[0]), 0),
             passes=sum(1 for p in passes if p.query == str(r[0])),
+            gaps=sum(1 for g in open_gaps if g.query == str(r[0])),
+            gap_records=sum(g.records for g in open_gaps if g.query == str(r[0])),
+            covered_gaps=sum(1 for g in gaps if g.query == str(r[0]))
+            - sum(1 for g in open_gaps if g.query == str(r[0])),
         )
         for r in rows
     ]
 
 
-def uncovered_batches(
+def uncovered_spans(
     conninfo: str, start: datetime, end: datetime, query: str = "warehouse"
-) -> list[DroppedBatch]:
-    """The batches of ``query`` in ``[start, end]`` whose dropped rows no pass has covered."""
+) -> list[DroppedBatch | RecordingGap]:
+    """What a pass still has to read for ``query`` in ``[start, end]``: the batches with
+    dropped rows, and the recording gaps, that no pass has covered."""
     ensure_schema(conninfo, "ops.sql")
     with psycopg.connect(conninfo, autocommit=True) as conn:
-        dropped = [b for b in dropped_batches(conn, start, end) if b.query == query]
+        spans: list[DroppedBatch | RecordingGap] = [
+            *dropped_batches(conn, start, end),
+            *recording_gaps(conn, start, end),
+        ]
         passes = pass_windows(conn, start)
-    return uncovered(dropped, passes)
+    return uncovered((s for s in spans if s.query == query), passes)
 
 
 def check_stream(

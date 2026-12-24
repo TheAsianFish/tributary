@@ -15,6 +15,7 @@ from tributary.stream import sink
 from tributary.stream.sink import (
     PostgresSink,
     SinkResult,
+    Step,
     adapt_row,
     discard_partition,
     write_partition,
@@ -357,3 +358,25 @@ def test_discard_partition_reports_rows_and_newest_event_time() -> None:
     [result] = collect(discard_partition(), [row(5), row(9)])
     assert (result.rows, result.inserted) == (2, 0)
     assert result.max_event_ts == datetime.fromtimestamp(1792193655 + 9, tz=UTC)
+
+
+def test_the_step_hook_sees_each_state_between_the_sinks_writes(
+    connections: list[FakeConnection],
+) -> None:
+    """Every call must find exactly the writes before it done, and none after it."""
+    seen: list[tuple[str, int, int | None, int, int]] = []
+
+    def hook(step: Step, batch_id: int, result: SinkResult | None = None) -> None:
+        landed = len(connections[0].table) if connections else 0
+        progress = len(connections[0].progress) if connections else 0
+        seen.append((step, batch_id, result.rows if result else None, landed, progress))
+
+    batch = FakeBatch([[row(1), row(2)], [], [row(3)]])
+    PostgresSink("dbname=x", on_step=hook)(cast("DataFrame", batch), 7)
+    assert seen == [
+        ("batch_started", 7, None, 0, 0),
+        ("partition_committed", 7, 2, 2, 0),
+        ("partition_committed", 7, 1, 3, 0),  # the empty partition commits nothing
+        ("partitions_committed", 7, None, 3, 0),
+        ("progress_recorded", 7, None, 3, 1),
+    ]

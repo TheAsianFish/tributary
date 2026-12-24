@@ -1,10 +1,11 @@
 """``raw_recentchange`` under ``dag.test()`` when the stream has dropped rows.
 
-A batch committed a minute ago with dropped rows and Kafka offsets is put in
-``ops.stream_progress``. The pass itself (a Spark batch over Kafka) is replaced
-by a stand-in that records what a pass over those offsets would record, or
-fails; everything else (the coverage query, the task chain, the check and its
-row in ``ops.quality_runs``) runs for real against PostgreSQL.
+A batch committed just now with dropped rows and Kafka offsets, or a gap where a
+batch's counters should be, is put in ``ops.stream_progress``. The pass itself (a
+Spark batch over Kafka) is replaced by a stand-in that records what a pass over
+those offsets would record, or fails; everything else (the coverage query, the task
+chain, the check and its row in ``ops.quality_runs``) runs for real against
+PostgreSQL.
 
 Named to run after ``test_warehouse_refresh.py``: these runs emit the raw asset's
 event too, and that module's first run expects to be the one that sees new rows.
@@ -33,33 +34,40 @@ TOPIC = f"test.dag.{uuid.uuid4().hex[:8]}"
 BATCH_ID = 900_000_000 + uuid.uuid4().int % 1_000_000
 
 
-@pytest.fixture
-def dropped_batch(conninfo: str) -> Iterator[int]:
+def planted(batch_id: int, start: int | None, end: int, dropped: int) -> BatchHealth:
+    return BatchHealth(
+        query="warehouse",
+        batch_id=batch_id,
+        input_rows=end - (start or 0),
+        dropped_by_watermark=dropped,
+        malformed_rows=0,
+        future_rows=0,
+        canary_rows=0,
+        watermark=datetime.now(UTC),
+        start_offsets=None if start is None else {TOPIC: {"0": start}},
+        end_offsets={TOPIC: {"0": end}},
+        query_id=TOPIC,
+    )
+
+
+@pytest.fixture(params=["dropped", "gap"])
+def unsettled(request: pytest.FixtureRequest, conninfo: str) -> Iterator[str]:
+    """Offsets 1,000 to 1,500 need a pass: their batch dropped 35 rows, or it was committed
+    and its counters never written, which only the batches around it can show."""
     ensure_schema(conninfo, "ops.sql")
     with psycopg.connect(conninfo) as conn:
         row = conn.execute("SELECT clock_timestamp()").fetchone()
     assert row is not None
     planted_at = row[0]
-    record_health(
-        conninfo,
-        BatchHealth(
-            query="warehouse",
-            batch_id=BATCH_ID,
-            input_rows=500,
-            dropped_by_watermark=35,
-            malformed_rows=0,
-            future_rows=0,
-            canary_rows=0,
-            watermark=datetime.now(UTC),
-            start_offsets={TOPIC: {"0": 1_000}},
-            end_offsets={TOPIC: {"0": 1_500}},
-        ),
-    )
-    yield BATCH_ID
+    record_health(conninfo, planted(BATCH_ID, None, 1_000, 0))
+    if request.param == "dropped":
+        record_health(conninfo, planted(BATCH_ID + 1, 1_000, 1_500, 35))
+    record_health(conninfo, planted(BATCH_ID + 2, 1_500, 1_600, 0))
+    yield str(request.param)
     with psycopg.connect(conninfo, autocommit=True) as conn:
         conn.execute(
-            "DELETE FROM ops.stream_progress WHERE query = 'warehouse' AND batch_id = %s",
-            (BATCH_ID,),
+            "DELETE FROM ops.stream_progress WHERE query = 'warehouse' AND query_id = %s",
+            (TOPIC,),
         )
         conn.execute("DELETE FROM ops.reconcile_runs WHERE topic = %s", (TOPIC,))
         # The verdicts on the planted batch go with it. Left behind, the red one would be
@@ -126,27 +134,26 @@ def stream_check(conninfo: str, run_id: str) -> tuple[str, dict[str, Any]]:
     return str(row[0]), dict(row[1])
 
 
-@pytest.mark.usefixtures("dropped_batch")
-def test_uncovered_drops_get_a_pass_and_the_check_then_passes(
-    airflow_db: Path, conninfo: str, passes: list[dict[str, Any]]
+def test_what_is_unsettled_gets_a_pass_and_the_check_then_passes(
+    airflow_db: Path, conninfo: str, unsettled: str, passes: list[dict[str, Any]]
 ) -> None:
-    dagrun = run("raw_recentchange", "raw_recentchange (uncovered drops)")
+    dagrun = run("raw_recentchange", f"raw_recentchange (uncovered: {unsettled})")
     states = task_states(dagrun)
     assert (states["reconcile_drops"], states["check_stream"]) == ("success", "success")
     assert [(c["run_id"], c["start"]) for c in passes] == [(dagrun.run_id, "uncovered")]
     status, details = stream_check(conninfo, dagrun.run_id)
     assert status == "pass"
-    assert details["covered_dropped"] >= 35
+    covered = "covered_dropped" if unsettled == "dropped" else "covered_recording_gaps"
+    assert details[covered] >= (35 if unsettled == "dropped" else 1)
 
     # Covered now: the next run has nothing to reconcile and starts no Spark.
-    again = run("raw_recentchange", "raw_recentchange (drops covered)")
+    again = run("raw_recentchange", f"raw_recentchange (covered: {unsettled})")
     assert task_states(again)["reconcile_drops"] == "skipped"
     assert len(passes) == 1
 
 
-@pytest.mark.usefixtures("dropped_batch")
 def test_a_failed_pass_still_records_the_check_red(
-    airflow_db: Path, conninfo: str, monkeypatch: pytest.MonkeyPatch
+    airflow_db: Path, conninfo: str, unsettled: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tributary.stream import reconcile
 
@@ -156,9 +163,10 @@ def test_a_failed_pass_still_records_the_check_red(
     monkeypatch.setattr(reconcile, "build_session", lambda _settings: FakeSpark())
     monkeypatch.setattr(reconcile, "plan_pass", fake_plan)
     monkeypatch.setattr(reconcile, "run_pass", broken)
-    dagrun = run("raw_recentchange", "raw_recentchange (pass fails)")
+    dagrun = run("raw_recentchange", f"raw_recentchange (pass fails: {unsettled})")
     states = task_states(dagrun)
     assert (states["reconcile_drops"], states["check_stream"]) == ("failed", "failed")
     status, details = stream_check(conninfo, dagrun.run_id)
     assert status == "fail"
-    assert details["uncovered_dropped"] >= 35
+    uncovered = "uncovered_dropped" if unsettled == "dropped" else "recording_gaps"
+    assert details[uncovered] >= (35 if unsettled == "dropped" else 1)

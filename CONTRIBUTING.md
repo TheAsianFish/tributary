@@ -55,6 +55,7 @@ alone too: `docker compose up -d postgres && make bird`.
 | `make bench-skew` | Spark local mode on the committed sample, no Compose: one poison event stamped 0 to 82,800 s ahead in 100 fixed micro-batches, rows lost per skew with the old one-day bound and the current one, beside the prediction `python -m bench.skew predict` writes from the sample first; then the M5 incident replayed. Writes `bench/results/m11-skew/`. About 20 minutes, Java 17. Manual, not CI. |
 | `make bench-poison ARM=before\|after` | One event 23 h ahead in 50,000 on a fresh Compose stack (it runs `make down` first), counts in PostgreSQL and Iceberg, the batches' loss counters and the `stream_loss` checks. `ARM=before` runs the job with the old one-day bound. Writes `bench/results/m11-skew/compose-<arm>.json`. About 15 minutes. |
 | `make bench-late ARM=before\|after` | A fresh Compose stack (it runs `make down` first): the sample replayed, settled and replayed again, then 50,000 events at 200/s with 100 stamped 15 minutes behind the watermark, one malformed and one an hour ahead. `ARM=after` runs `tributary stream reconcile --every 30` during the load and one pass after it. Reads the drops, what is missing from each store, every pass, the `stream_loss` checks, `marts.fct_edits` and a mart answer's provenance. Writes `bench/results/m12-late/`; `prediction.json` was committed before the first run. About 15 minutes per arm. |
+| `make bench-crash` | Kills the warehouse batch at each point between the job's own writes (a hook passed to the sink; SIGKILL to every process of the job), restarts it on the same checkpoint and counts events landed, missing and absorbed beside `prediction.json`, which was committed before the first kill; then one late event in the killed batch, with the `stream_loss` check and the DAG's plan before and after M14's fix. PostgreSQL and Kafka from Compose, Spark on the host (Java 17). Own topics and databases, so it leaves the stack's data alone. Writes one trace per run to `bench/results/m14-crash/`. About 8 minutes. Manual, not CI. |
 | `make bench-query` | Generates the sample scaled to `SCALE` rows (default `1m,20m`) in PostgreSQL and Iceberg (`tributary bench load`), then times ten queries on PostgreSQL, Trino over PostgreSQL and Trino over Iceberg (warm and cold), the three Iceberg layouts on the window queries, and one federated query. Writes `bench/results/m6-query/`. About 2 h for both scales. It recreates PostgreSQL, MinIO and Trino under `bench/compose.query.yaml`'s memory limits, stops the stream job and restarts the engines (dropping the host page cache through `sudo -n` where allowed), so use a disposable stack. A rerun skips finished units. |
 | `make bench-results` | Re-render RESULTS.md's ingest tables from `bench/results/` (a unit test fails if they are stale). |
 | `make serve` / `make up-api` | The API on localhost:8000 from the host / in Compose (profile `api`); both need `TRIBUTARY_API_KEYS`. |
@@ -72,7 +73,8 @@ both workflows run by hand on a branch as dry runs.
   without a comment saying why.
 - **Formatted and linted** with ruff (line length 100). Imports sorted by
   ruff.
-- **Tests** live in `tests/unit`, `tests/warehouse` (PostgreSQL only),
+- **Tests** live in `tests/unit`, `tests/warehouse` (PostgreSQL only;
+  CI collects them without the `spark` extra, so they never import pyspark),
   `tests/integration` (the Compose stack), `tests/live`. Unit tests never
   touch the network or Docker; the Anthropic client is replaced
   by the `fake` provider, which replays recordings from

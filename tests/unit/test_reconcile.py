@@ -175,11 +175,11 @@ def test_a_plan_leaves_out_batches_no_pass_could_ever_cover(
     older_query = DroppedBatch("warehouse", 2, 5, {"t": {"0": 600}}, {"t": {"0": 900}})
     monkeypatch.setattr(reconcile, "committed_offsets", lambda *_a, **_k: {"0": 500})
     monkeypatch.setattr(reconcile, "earliest_offsets", lambda *_a: {"0": 0})
-    monkeypatch.setattr(stream_health, "uncovered_batches", lambda *_a: [legacy, older_query])
+    monkeypatch.setattr(stream_health, "uncovered_spans", lambda *_a: [legacy, older_query])
     assert reconcile.plan_pass(settings, "uncovered", TS) is None
 
     fine = DroppedBatch("warehouse", 3, 5, {"t": {"0": 300}}, {"t": {"0": 320}})
-    monkeypatch.setattr(stream_health, "uncovered_batches", lambda *_a: [legacy, fine])
+    monkeypatch.setattr(stream_health, "uncovered_spans", lambda *_a: [legacy, fine])
     assert reconcile.plan_pass(settings, "uncovered", TS) == reconcile.PassPlan(
         {"0": 500}, {"0": 300}, batches=1, unreachable=1
     )
@@ -200,14 +200,14 @@ def test_an_uncovered_plan_leaves_out_what_retention_cut_and_may_be_nothing(
     ]
     monkeypatch.setattr(reconcile, "committed_offsets", lambda *_a, **_k: {"0": 500})
     monkeypatch.setattr(reconcile, "earliest_offsets", lambda *_a: {"0": 100})
-    monkeypatch.setattr(stream_health, "uncovered_batches", lambda *_a: batches)
+    monkeypatch.setattr(stream_health, "uncovered_spans", lambda *_a: batches)
 
     plan = reconcile.plan_pass(settings, "uncovered", TS)
     assert plan == reconcile.PassPlan({"0": 500}, {"0": 300}, batches=1, unreachable=1)
     assert reconcile.plan_pass(settings, "earliest", TS) == reconcile.PassPlan(
         {"0": 500}, {"0": 100}
     )
-    monkeypatch.setattr(stream_health, "uncovered_batches", lambda *_a: batches[:1])
+    monkeypatch.setattr(stream_health, "uncovered_spans", lambda *_a: batches[:1])
     assert reconcile.plan_pass(settings, "uncovered", TS) is None
 
 

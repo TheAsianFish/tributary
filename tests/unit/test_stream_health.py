@@ -13,10 +13,12 @@ from tributary.warehouse.stream_health import (
     TARGETS,
     DroppedBatch,
     PassWindow,
+    RecordingGap,
     Thresholds,
     WindowCounts,
     covers,
     evaluate,
+    gap_between,
     summary,
     uncovered,
 )
@@ -251,3 +253,34 @@ def test_an_event_a_pass_left_missing_fails_even_with_every_drop_covered() -> No
     assert check.details["message"] == (
         "100 events a reconciliation pass found missing are still not in the table"
     )
+
+
+def test_a_gap_is_measured_per_partition_and_a_new_partition_starts_at_0() -> None:
+    begin, to = gap_between({"t": {"0": 10, "1": 7}}, {"t": {"0": 10, "1": 9, "2": 4}})
+    assert begin == {"t": {"0": 10, "1": 7, "2": 0}}
+    assert to == {"t": {"0": 10, "1": 9, "2": 4}}
+    assert RecordingGap("warehouse", 5, 3, begin, to).records == 6
+
+
+def test_no_gap_without_a_start_or_when_the_next_batch_starts_earlier() -> None:
+    assert gap_between({"t": {"0": 10}}, None) == ({}, {})  # a query's first batch
+    begin, to = gap_between({"t": {"0": 10}}, {"t": {"0": 8}})
+    assert RecordingGap("warehouse", 5, 4, begin, to).records == 0
+
+
+def test_an_uncovered_gap_fails_whatever_the_dropped_row_threshold_allows() -> None:
+    check = evaluate(
+        counts(gaps=1, gap_records=4_998),
+        Thresholds(max_dropped_rows=10**6),
+        window=WINDOW,
+        now=NOW,
+    )
+    assert (check.status, check.failures) == ("fail", 1)
+    assert check.details["uncovered_dropped"] == 0
+    assert "4998 records" in str(check.details["message"])
+
+
+def test_a_covered_gap_passes() -> None:
+    check = evaluate(counts(covered_gaps=1, passes=1), Thresholds(), window=WINDOW, now=NOW)
+    assert check.status == "pass"
+    assert check.details["covered_recording_gaps"] == 1

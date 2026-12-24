@@ -14,9 +14,16 @@ from typing import Any
 
 import psycopg
 import pytest
+from psycopg.types.json import Jsonb
 
 from tributary.stream.sink import RECORD_PROGRESS, BatchHealth, ensure_schema, record_health
-from tributary.warehouse.stream_health import Thresholds, evaluate, window_counts
+from tributary.warehouse.stream_health import (
+    RecordingGap,
+    Thresholds,
+    evaluate,
+    uncovered_spans,
+    window_counts,
+)
 
 pytestmark = pytest.mark.warehouse
 
@@ -138,3 +145,120 @@ def test_rerunning_the_schema_script_does_not_wait_behind_a_reader(conninfo: str
             conn.execute("SET lock_timeout = '1s'")
             conn.execute(files("tributary").joinpath("sql", "ops.sql").read_bytes())
         reader.rollback()
+
+
+TOPIC = "wiki.recentchange"
+HOUR = timedelta(hours=1)
+
+
+def span(query: str, batch_id: int, start: int | None, end: int, **more: Any) -> BatchHealth:
+    """A recorded batch that read ``[start, end)`` of partition 0 (None: a query's first)."""
+    return health(
+        query,
+        batch_id,
+        start_offsets=None if start is None else {TOPIC: {"0": start}},
+        end_offsets={TOPIC: {"0": end}},
+        **{"query_id": "q1", **more},
+    )
+
+
+def gaps(conninfo: str, query: str, start: datetime = DAY) -> list[tuple[int | None, int, int]]:
+    """(after batch, before batch, records) of each uncovered gap in the hour from ``start``."""
+    return [
+        (g.after_batch, g.before_batch, g.records)
+        for g in uncovered_spans(conninfo, start, start + HOUR, query)
+        if isinstance(g, RecordingGap)
+    ]
+
+
+def test_a_batch_whose_counter_write_failed_turns_the_check_red(conninfo: str, query: str) -> None:
+    """Batch 2 dropped its only row as late and its counters were lost: no sink row, no
+    counters, no replay. All that is left of it is that batch 3 starts past batch 1's end.
+
+    That the job's listener swallows the error and records batch 3 is the Spark unit tests'
+    to check: the tests here run without pyspark."""
+
+    record_health(conninfo, span(query, 0, None, 100))
+    record_health(conninfo, span(query, 1, 100, 200))
+    with pytest.raises(psycopg.OperationalError):
+        record_health(
+            "host=127.0.0.1 port=1 connect_timeout=2",  # nothing listens there
+            span(query, 2, 200, 201, dropped_by_watermark=1),
+        )
+    record_health(conninfo, span(query, 3, 201, 300))
+    move_into_2001(conninfo, query)
+
+    [mine] = [c for c in window_counts(conninfo, DAY, DAY + HOUR) if c.query == query]
+    check = evaluate(mine, Thresholds(), window=HOUR, now=DAY)
+    assert check.status == "fail"
+    assert check.details["recording_gaps"] == 1
+    assert check.details["recording_gap_records"] == 1
+    # The number dropped is unknown, so it is not reported as a count of dropped rows.
+    assert check.details["dropped_by_watermark"] == 0
+    assert gaps(conninfo, query) == [(1, 3, 1)]
+
+
+def test_an_unbroken_chain_has_no_gap(conninfo: str, query: str) -> None:
+    record_health(conninfo, span(query, 0, None, 100))  # Spark reports no start for batch 0
+    record_health(conninfo, span(query, 1, 100, 200))
+    record_health(conninfo, span(query, 3, 200, 300))  # batch 2 read nothing: not recorded
+    move_into_2001(conninfo, query)
+    assert gaps(conninfo, query) == []
+
+
+def test_the_windows_edge_is_not_a_gap_but_one_across_it_is(conninfo: str, query: str) -> None:
+    """Batches 4 and 5 are committed at 00:04 and 00:05; the window opens between them."""
+    record_health(conninfo, span(query, 3, 200, 300))
+    record_health(conninfo, span(query, 4, 300, 400))
+    record_health(conninfo, span(query, 5, 400, 500))
+    move_into_2001(conninfo, query)
+    opens = DAY + timedelta(minutes=4, seconds=30)
+    assert gaps(conninfo, query, opens) == []
+    record_health(conninfo, span(query, 5, 450, 500))
+    move_into_2001(conninfo, query)
+    assert gaps(conninfo, query, opens) == [(4, 5, 50)]
+
+
+def test_a_missing_first_batch_is_a_gap_from_offset_0(conninfo: str, query: str) -> None:
+    record_health(conninfo, span(query, 1, 100, 200))
+    move_into_2001(conninfo, query)
+    assert gaps(conninfo, query) == [(None, 1, 100)]
+
+
+def test_only_the_current_querys_batches_are_compared(conninfo: str, query: str) -> None:
+    """A reset checkpoint starts a new query at offset 0, whose batches overwrite the old
+    one's from batch 0 up: what is left of the old query must not be read as its chain."""
+    record_health(conninfo, span(query, 1, 500, 600, query_id="old"))
+    record_health(conninfo, span(query, 2, 700, 800, query_id="old"))
+    record_health(conninfo, span(query, 0, None, 50, query_id="new"))
+    record_health(conninfo, span(query, 1, 50, 90, query_id="new"))
+    move_into_2001(conninfo, query)
+    assert gaps(conninfo, query) == []
+
+
+def test_a_pass_over_a_gap_covers_it(conninfo: str, query: str) -> None:
+    record_health(conninfo, span(query, 0, None, 100))
+    record_health(conninfo, span(query, 2, 180, 300))
+    move_into_2001(conninfo, query)
+
+    def a_pass(start: int) -> None:
+        with psycopg.connect(conninfo, autocommit=True) as conn:
+            conn.execute(
+                "INSERT INTO ops.reconcile_runs (run_id, query, topic, start_offsets, end_offsets,"
+                " records, landed, malformed, future, canary, missing, recovered, left_missing,"
+                " dry_run, seconds, started_at) VALUES ('test', %s, %s, %s, %s, 0, 0, 0, 0, 0, 0,"
+                " 0, 0, false, 1, now())",
+                (query, TOPIC, Jsonb({TOPIC: {"0": start}}), Jsonb({TOPIC: {"0": 300}})),
+            )
+
+    try:
+        a_pass(150)  # starts inside the gap
+        assert gaps(conninfo, query) == [(0, 2, 80)]
+        a_pass(100)
+        assert gaps(conninfo, query) == []
+        [mine] = [c for c in window_counts(conninfo, DAY, DAY + HOUR) if c.query == query]
+        assert (mine.gaps, mine.covered_gaps) == (0, 1)
+        assert evaluate(mine, Thresholds(), window=HOUR, now=DAY).status == "pass"
+    finally:
+        with psycopg.connect(conninfo, autocommit=True) as conn:
+            conn.execute("DELETE FROM ops.reconcile_runs WHERE query = %s", (query,))

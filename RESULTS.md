@@ -2046,6 +2046,12 @@ lake keeps its losses, and two things report them:
 - **It judges what the warehouse committed, under the current query.** The
   bound is the current streaming query's offsets (a reset checkpoint is a
   new query id), and a benchmark's discarding sink records no offsets.
+- **It needs a batch's record, or a later one, to know where to look.** The
+  offsets a pass is planned from are written after Spark's commit. A batch
+  that never recorded them was invisible to the check and to the plan until
+  M14, which reads the gap between its neighbours ([The states between the
+  job's own writes](#the-states-between-the-jobs-own-writes-m14)). If no later
+  batch is ever recorded, it still is.
 - **It recovers into one store.** See the lake above.
 
 ## An answer that says when it is probably wrong (M13)
@@ -2259,6 +2265,168 @@ Graded on `full+v+f+a` the split is weaker (18 / 59 right when differed)
 because that variant is the stronger of the two and is often right where
 `full` failed, which is the same pattern as the warehouse second pass.
 
+
+## The states between the job's own writes (M14)
+
+The question: killed at each point between two of its writes, does a
+warehouse batch recover, and does the bookkeeping that the `stream_loss`
+check (M11) and the reconciliation (M12) rely on recover with it?
+
+One micro-batch is a fixed sequence of writes to three places. Spark logs the
+batch's offsets in its checkpoint (`offsets/N`). The sink commits each
+partition in a transaction of its own, then writes the batch's row in
+`ops.stream_progress`. Spark writes `commits/N`. Last, the progress listener
+adds the batch's loss counters and Kafka offsets to that row. No transaction
+spans two of them. M5's kills found two of the gaps by polling; `make
+bench-crash` stops the job inside every one, by a hook the benchmark passes
+to the sink. The idea is ALICE's (Pillai et al., OSDI 2014): enumerate the
+states a crash can leave between an application's writes instead of sampling
+them. ALICE does it for file system calls and what a power loss may reorder;
+this does it for one job's five kinds of write and a killed process. The guarantee under test is Spark's own: `foreachBatch` is documented
+as at-least-once, and exactly-once only if the write is idempotent.
+
+**How it ran.** The committed sample (50,000 events) loaded into a fresh
+three-partition topic, then drained with `availableNow` in batches of at most
+5,000 offsets, so batch 4 holds the same 4,998 records in every run. Each run
+has its own database and checkpoint. The query is built by the job's own
+functions, on the host (Java 17), with the lake off. At the named point of
+batch 4 every process of the job gets SIGKILL (the JVM, the driver, and the
+Python workers, which PySpark puts in a process group of their own), and the
+job is started again on the same checkpoint. The point 2 runs use `local[1]`
+so partitions commit in order. Before it dies the job waits for batch 3's
+counters, so one write is missing at each point and not two. The control ran
+alone; the killed runs, which are counted and not timed, ran two at a time.
+
+`docker compose up -d postgres kafka`, then `make bench-crash`: about 8
+minutes on 4 vCPU (AMD EPYC 9V45 96-Core Processor), Linux 7.0.0-1024-azure,
+Docker 29.4.2. Cost: $0, no model involved. The control and then
+[`prediction.json`](bench/results/m14-crash/prediction.json) were committed
+before the first run with a kill (commit `0d1ec3e`). The rule: the key
+absorbs whatever part of the batch had committed before the kill, unless the
+batch has its commit file, in which case nothing is replayed. Partition sizes
+come from the control.
+
+<!-- bench:crash -->
+| Point | State when killed | Checkpoint after the kill: offsets / commits | Batch 4's rows already in the table | Batches replayed | Rows the key absorbed: predicted / measured | Expected | Landed | Missing: predicted / measured | Batches left without counters |
+|--:|:--|:--|--:|:--|:--|--:|--:|:--|:--|
+| 1 | offsets logged, nothing written | 4 / 3 | 0 | 4 | 0 / 0 | 50,000 | 50,000 | 0 / 0 | none |
+| 2 | partition 1 of 3 committed | 4 / 3 | 1,678 | 4 | 1,678 / 1,678 | 50,000 | 50,000 | 0 / 0 | none |
+| 2 | partition 2 of 3 committed | 4 / 3 | 3,358 | 4 | 3,358 / 3,358 | 50,000 | 50,000 | 0 / 0 | none |
+| 3 | every partition committed, no sink row | 4 / 3 | 4,998 | 4 | 4,998 / 4,998 | 50,000 | 50,000 | 0 / 0 | none |
+| 4 | sink row written, Spark's commit not | 4 / 3 | 4,998 | 4 | 4,998 / 4,998 | 50,000 | 50,000 | 0 / 0 | none |
+| 5 | Spark's commit written, the counters not | 5 / 4 | 4,998 | none | 0 / 0 | 50,000 | 50,000 | 0 / 0 | 4 |
+<!-- /bench:crash -->
+
+Every cell matched. A second full run, on recreated topics and the fixed
+code, gave the same counts at every point (of that run, only its two no-kill
+traces are committed; every file names the commit it ran on). The table alone
+would say the job is safe at every point, and for the 50,000 on-time events it
+is. The last column is the problem.
+
+### The point where a lost event leaves no trace
+
+At point 5 the batch is finished as far as Spark is concerned, so it never
+runs again, and its counters never exist. The next runs put one event 15
+minutes behind the watermark (25 minutes behind the newest event before it)
+in batch 4. The watermark drops it, which is by design; the counter is how
+the platform finds out. "Before the fix" is the check as M12 left it. The
+plan is `plan_pass(..., "uncovered")`, which the `raw_recentchange` DAG calls,
+and the pass is `tributary stream reconcile --start uncovered`, the same pass
+the DAG's task runs.
+
+<!-- bench:crash-late -->
+| One event 15 minutes late in batch 4 | No kill | Killed at point 5, before the fix | Killed at point 5, after the fix |
+|:--|:--|:--|:--|
+| Events expected / landed | 50,001 / 50,000 | 50,001 / 50,000 | 50,001 / 50,000 |
+| Late event in the table | no | no | no |
+| Batches without counters | none | 4 | 4 |
+| Dropped rows reported | 1 | 0 | 0 |
+| Recording gaps reported (records) | 0 (0) | not checked | 1 (4,999) |
+| `stream_loss_warehouse` | fail | pass | fail |
+| Passes the DAG plans | 1 | 0 | 1 |
+| Records the pass read / events it wrote back | 30,008 / 1 | no pass | 30,008 / 1 |
+| Events missing at the end | 0 | 1 | 0 |
+| `stream_loss_warehouse` at the end | pass | pass | pass |
+<!-- /bench:crash-late -->
+
+"Before" ran on the code before the fix; `make bench-crash` reproduces it by
+switching the gap check off. Without the kill, M11 and M12 do their job: one dropped row, a red check, a
+pass, the event back. With it, the event was gone and the check was green.
+The counters say "dropped 0" because the sum has no row to add, and nothing
+distinguished "dropped nothing" from "nobody knows".
+
+**The fix** uses what the recorded batches already say. Each one stores where
+it started and ended in the topic, so consecutive batches must join up. Where
+batch 5 does not start at batch 3's end, the stretch between them was read by
+a batch with no counters: a recording gap. `stream_loss` fails on a gap no
+pass has covered, and the DAG plans a pass over it. The gap is reported on
+its own (4,999 records read, an unknown number dropped), never as dropped
+rows. Offsets, not missing counters beside a sink row, are the signal,
+because a batch whose every row was dropped writes no sink row either. Gaps
+are looked for within one streaming query (a reset checkpoint starts a new
+one at offset 0), the 24 h window's first batch is compared with the last one
+before it, and a missing first batch is a gap from offset 0. The warehouse
+test
+`test_a_batch_whose_counter_write_failed_turns_the_check_red` reaches the same
+state without a crash, by failing one counter write; it fails on the old
+check. A Spark unit test checks the other half: the listener logs a failed
+write and still records the next batch.
+
+A gap says "unknown", so it can be a false alarm: at point 5 with no late
+event (the last row of the first table) nothing was lost, and the check would
+now be red until the next pass. That costs one pass. For the lake query there
+is no pass, so a crash there keeps `stream_loss_lake` red until the gap leaves
+the 24 h window. A new checkpoint on a topic whose oldest offsets retention
+has already deleted can also show a gap from offset 0 that no pass can read,
+if its first batch read nothing and so was not recorded.
+
+### How wide the window is
+
+From the commit file's time to the counters' `reported_at`, over the control
+run's batches:
+
+<!-- bench:crash-window -->
+| Batches | Median | Maximum | Next batch's offsets logged before the counters |
+|--:|--:|--:|--:|
+| 11 | 139 ms | 375 ms | 10 of 10 |
+<!-- /bench:crash-window -->
+
+It moves with the load: the second full run's control
+([`control-2.json`](bench/results/m14-crash/control-2.json)), with an image
+build on the same four cores, had a median of 188 ms and a maximum of 537 ms,
+and in the killed runs, two at a time on those cores, the medians were 154 to
+398 ms and the longest single window 870 ms (from their committed traces).
+Spark does not wait for the listener: the next batch's offsets were logged
+before these counters arrived every time. If one batch runs per 2 s trigger,
+139 ms is about 7% of the time (arithmetic, not a measurement). M5's untargeted
+kills could have landed there and M5 would not have noticed, because its load
+had no late event.
+
+### The hypotheses, answered
+
+| Hypothesis (PLAN.md, Evolution round 3) | Result |
+|---|---|
+| At every point the landing table ends with every event once | **Yes**: 50,000 of 50,000 at all six kills. A duplicate is impossible by the primary key, so loss is what this could have shown. |
+| The rows the key absorbs are 0, the partitions before the kill, or the whole batch, and point 5 replays nothing | **Yes, to the row**: 0, 1,678, 3,358, 4,998, 4,998 and 0, as predicted. |
+| Killed at point 5 with a late event in the batch, the event is missing, the check is green and no pass is planned | **Yes** (a trial run had already shown it; this run confirms it). |
+| With gaps counted, the check is red, a pass is planned and the event is written back | **Yes**: one gap, one pass over 30,008 records, 1 event recovered, then green. |
+| The window's median is between 100 and 300 ms | **Yes**: 139 ms. The maximum, 375 ms, is above that range. |
+
+### What this does not show
+
+- **These are the states between the job's own writes.** Instants inside
+  Spark (a half-written state store, a commit file being renamed) are only
+  covered by M5's kills, which land where they land. The lake's points are
+  too: Iceberg's sink has no seam to stop at, and M5 hit snapshot-before-commit
+  three times out of three.
+- **A process died, not a machine.** What was written to the page cache
+  survived every kill here.
+- **A gap needs a later recorded batch to show.** A job that dies at point 5
+  and never runs again, or finds nothing new to read, stays green.
+
+The per-batch traces, with a time for every write, kill and replay, are in
+`bench/results/m14-crash/<run>.json`; a unit test adds each one up and compares
+it with the totals above.
 
 ## To measure
 

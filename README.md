@@ -20,14 +20,15 @@ every claim about it is a command that re-runs the measurement.
 
 ![Demo: the running Compose stack, the 50,000 sample events in PostgreSQL once each, guarded queries through tributary sql (a DELETE and a disguised pg_terminate_backend both blocked), and a question answered by tributary ask with its SQL and provenance](docs/demo.gif)
 
-**Status: release 0.1.0, and the first thirteen milestones in
-[PLAN.md](PLAN.md) done.** What was measured, in six lines (the
+**Status: release 0.1.0, and the first fourteen milestones in
+[PLAN.md](PLAN.md) done.** What was measured, in seven lines (the
 [full table](#results) is below, and [RESULTS.md](RESULTS.md) has each
 number's command and raw output; every model call ran on a local model, $0):
 
 | Question | Answer |
 |---|---|
 | Does a crash lose or duplicate events? (`make bench`) | 0 lost and 0 duplicated in PostgreSQL and Iceberg over 9 runs of 50,000 events, with the stream job and the broker each killed 9 times (SIGKILL) |
+| What does a crash between two of the job's own writes leave behind? (`make bench-crash`) | At each of the five points, a complete table: the rows the primary key absorbed matched the prediction to the row. At one, a late event was lost with the quality check green; the check now finds the gap and the event is written back |
 | What does one event stamped in the future cost? (`make bench-skew`) | With the old one-day bound, an event one hour ahead cost 39,000 of the sample's 50,000 events, exactly the count predicted from the sample first; with the bound at half the watermark delay, 0 |
 | Is a row the watermark dropped a lost event? (`make bench-late`) | No: 35,554 rows dropped on a second replay and 0 events lost. Reconciling the topic against the warehouse tells the two apart and wrote back 100 of 100 truly late events |
 | Can the agent's SQL do harm? (`make eval-guard`) | 131 / 131 unsafe statements blocked with 0 of 989 gold queries blocked; the read-only role alone lets 39 of the 131 run |
@@ -202,6 +203,7 @@ table, so use a stack you can throw away; results go to `bench/results/`):
 make bench          # SIGKILL the job and the broker, check exactly-once in both stores, tune, freshness (~1 h)
 make bench-scale    # sustained events/s, p95 and the bottleneck at 1, 3 and 6 partitions (~2 h)
 make bench-skew     # loss against one future-stamped event's skew, Spark local mode, no Compose (~20 min)
+make bench-crash    # the job killed at each point between its own writes; PostgreSQL and Kafka only, Java 17 (~8 min)
 make bench-poison   # one event 23 h ahead in 50,000 on a fresh stack, both sinks (ARM=before: old bound)
 make bench-results  # re-render RESULTS.md's ingest tables from bench/results/
 ```
@@ -279,6 +281,7 @@ different failure:
 | A micro-batch replayed after a crash between the sink's write and Spark's commit | The sink: `COPY` into a temp table, then `INSERT ... ON CONFLICT (event_id) DO NOTHING`. Writing the same batch twice is a no-op. Spark's state cannot help here: the replay re-runs the batch from the previous state. |
 | Offsets lost or truncated in Kafka | `failOnDataLoss=true`: the job stops instead of silently skipping. |
 | Events that arrive late | The watermark delay (10 min) is chosen from the measured lateness of the real stream: p99 8 s, max 143 s over 50,000 events, 0 that a 10-minute delay would drop. Rows dropped by the watermark are counted per batch in `ops.stream_progress` with the batch's Kafka offsets. A dropped row may be a copy of an event that landed, so `tributary stream reconcile` reads the topic up to the committed offsets, classes every record as landed, rejected or missing, and writes the missing ones back; the `stream_loss` check fails only on drops no pass has read or events a pass left missing. |
+| A batch committed without its loss counters (the job dies between Spark's commit and the counters, or that write fails) | The batch is never replayed, so whatever it dropped would go unreported. Recorded batches must join up in the topic: where one does not start at the previous one's end, `stream_loss` fails and the DAG plans a pass over the gap. |
 | One event stamped in the future (a fast clock upstream, a replay re-timed past the clock) | The watermark only moves forward, so one such event accepted would make every later real event "late". The parser rejects an event more than half the watermark delay (300 s) ahead of its Kafka record time and counts it as `future`. Before this bound (it was a day), one event 23 h ahead cost 39,000 of the sample's 50,000 events in local mode and 44,350 of 50,000 on the Compose stack; now 0. |
 | A poison message (bad JSON, bad UUID, a timestamp past year 9999, a NUL byte in a text field) | Counted as malformed and filtered before the sink, so one bad record cannot fail every replay of its batch. |
 
@@ -302,6 +305,19 @@ broker nine times:
   (about 1,000 rows per replay);
 - each replay of an already-committed lake batch was skipped by Iceberg:
   exactly one snapshot carries its batch id.
+
+**Then every point between two writes, not just those two.** A batch is five
+kinds of write with no transaction across them: Spark's offsets, each
+partition, the sink's progress row, Spark's commit, the loss counters.
+`make bench-crash` passes the sink a hook that kills the job at each point in
+turn, against a prediction committed first. The table came out complete every
+time, and the replay absorbed exactly the rows predicted (0, 1,678, 3,358 or
+4,998 of a 4,998-row batch). The finding was in the bookkeeping. Between
+Spark's commit and the counters (139 ms at the median with the job running
+alone, longer under load), a kill left a batch that is never replayed and
+never reported, so a late event dropped in it was lost while the check stayed
+green. The offsets either side of the missing
+batch give it away, and that is what the check reads now.
 
 **The lake copy has no primary key, so it is checked instead.** The Iceberg
 query runs the same parser and dedup with its own checkpoint, and Iceberg's
@@ -637,6 +653,7 @@ runs are listed there under "To measure", with their estimated cost.
 | BIRD's PostgreSQL dump | `codebase_community` timestamps stored 8 h early (all 40,325 user rows); 2 official gold queries return no rows because of it |
 | Schema linking without a model (`make eval-link`, 500 questions) | bm25 at k = 4 links every gold table for 82.0% of questions with half the tables; 59 of its 98 misses are hub tables the question names |
 | Exactly-once under SIGKILL (`make bench`, 9 runs of 50,000 events) | 0 lost in PostgreSQL and in Iceberg, 0 duplicated in Iceberg (PostgreSQL's key rules duplicates out), with 9 kills of the job (6 confirmed between a sink's write and Spark's commit) and 9 of the broker; no Iceberg batch committed twice |
+| A kill at each point between the job's own writes (`make bench-crash`, 6 kills, 50,000 events each) | 0 lost; 0 / 1,678 / 3,358 / 4,998 / 4,998 / 0 rows absorbed on replay, each as predicted. With one late event in a batch killed after Spark's commit: lost with `stream_loss` green before the fix; red, one pass and recovered after it |
 | End-to-end latency at 500 events/s (warm) | p50 1.6–1.7 s, p95 2.6–3.1 s (2 s trigger, both sinks, Airflow and Trino running) |
 | Sustained throughput, 4 vCPU (`make bench-scale`) | 18,500 / 29,800 / 28,800 events/s at P = 1 / 3 / 6 (medians of 3, 15% resolution); the largest share of per-event time is Spark's Kafka read, parse and dedup (41–55%), and the box is CPU-bound from P = 3; the PostgreSQL sink alone takes 88,000–116,000 rows/s |
 | Cost of the Iceberg sink at P = 3 | Sustained 29,800 → 25,900 events/s (one 15% ladder step); p95 at 80% load 14 → 42 s (medians; latency was still rising at that load) |
@@ -665,7 +682,7 @@ the release steps and [CHANGELOG.md](CHANGELOG.md) what each version holds.
 
 ## Roadmap
 
-The first thirteen milestones in [PLAN.md](PLAN.md) are done, on local-model
+The first fourteen milestones in [PLAN.md](PLAN.md) are done, on local-model
 recordings where they named Claude (there was no API key). M10 tested the
 benchmark default on 50 questions that did not pick it, under a rule
 written down first. M11 bounded how far ahead of the clock one event may be,
@@ -675,18 +692,12 @@ copy from a lost event, by reconciling the topic against the landing table,
 and writes the lost ones back. M13 tested, on the 40 warehouse questions and
 under a rule fixed first, whether two prompt passes agreeing says an answer
 is right (it does: 22 / 25 against 3 / 15), and shows that agreement with
-the answer behind an opt-in second pass.
+the answer behind an opt-in second pass. M14 killed a batch at every point
+between the job's own writes and closed the one that hid a lost event from
+the check.
 
 Planned next, in this order ([PLAN.md](PLAN.md), "Evolution round 3"):
 
-- **M14, the states between the job's own writes** (`make bench-crash`).
-  The kill test aimed at two windows. This one kills a warehouse batch at
-  each point between two of its writes (offsets logged, between partition
-  commits, before and after the sink's progress row, after Spark's commit)
-  and predicts the replay at each. One of them hides a lost late event from
-  the `stream_loss` check, as a trial run showed: the batch's loss counters
-  are written after Spark's commit, and a batch that never records them is
-  invisible to the check and to reconciliation. The milestone closes that.
 - **M15, a live showcase** on GitHub Pages: pick a recorded crash point and
   watch the batch recover on a timeline, and walk the 40 warehouse questions
   by whether the two prompts agreed. It replays committed recordings and
