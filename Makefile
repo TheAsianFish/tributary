@@ -1,4 +1,4 @@
-.PHONY: check fmt lint typecheck test test-integration test-warehouse test-live up up-lakehouse up-airflow up-api down logs demo-data sample-stats dbt eval-guard eval-guard-diff eval-guard-db eval-warehouse eval-agree record serve bird eval eval-link results bench bench-scale bench-query bench-results dist bench-skew bench-poison bench-late bench-crash
+.PHONY: check fmt lint typecheck test test-integration test-warehouse test-live up up-lakehouse up-airflow up-api down logs demo-data sample-stats dbt eval-guard eval-guard-diff eval-guard-db eval-warehouse eval-agree record serve bird eval eval-link results bench bench-scale bench-query bench-results dist bench-skew bench-poison bench-late bench-crash site-data
 
 check: ## The quality gate (CI runs exactly this)
 	uv run ruff format --check .
@@ -176,3 +176,6 @@ bench-results: ## Re-render RESULTS.md's ingest and query tables from bench/resu
 
 dist: ## Build the sdist and wheel into dist/, twine-check them, smoke-test the wheel in a clean venv
 	scripts/check_dist.sh
+
+site-data: ## Rebuild the showcase's data (site/src/data) from the committed results
+	uv run python -m scripts.site_data

@@ -83,7 +83,7 @@ ignore = ["S101", "S608"]
 [tool.mypy]
 strict = true
 python_version = "3.12"
-files = ["tributary", "tests", "orchestration", "eval", "bench"]
+files = ["tributary", "tests", "orchestration", "eval", "bench", "scripts"]
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
