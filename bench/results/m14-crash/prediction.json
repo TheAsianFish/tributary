@@ -1,0 +1,89 @@
+{
+ "made_at": "2026-12-24T09:44:29+00:00",
+ "rule": {
+  "absorbed": "the rows of the killed batch already committed when the kill lands: the restart replays a batch with no commit file whole, from its logged offsets, and the primary key absorbs what is there. Nothing at point 1, the partitions before the kill at point 2, the whole batch at points 3 and 4. At point 5 the batch has its commit file, so it is not replayed.",
+  "missing": "0 at every point. At point 5 with a late event in the batch, that event: the watermark dropped it, and the counters that say so were never written.",
+  "partitions": "at point 2 one core runs the partitions in order, so the first k are partitions 0 to k-1"
+ },
+ "batch": 4,
+ "partition_rows": {
+  "0": 1678,
+  "1": 1680,
+  "2": 1640
+ },
+ "batch_rows": 4998,
+ "points": {
+  "offsets-logged": {
+   "expected": 50000,
+   "landed": 50000,
+   "missing": 0,
+   "absorbed": 0,
+   "replayed": true,
+   "commits_after_kill": 3
+  },
+  "partition-1": {
+   "expected": 50000,
+   "landed": 50000,
+   "missing": 0,
+   "absorbed": 1678,
+   "replayed": true,
+   "commits_after_kill": 3
+  },
+  "partition-2": {
+   "expected": 50000,
+   "landed": 50000,
+   "missing": 0,
+   "absorbed": 3358,
+   "replayed": true,
+   "commits_after_kill": 3
+  },
+  "partitions-committed": {
+   "expected": 50000,
+   "landed": 50000,
+   "missing": 0,
+   "absorbed": 4998,
+   "replayed": true,
+   "commits_after_kill": 3
+  },
+  "progress-recorded": {
+   "expected": 50000,
+   "landed": 50000,
+   "missing": 0,
+   "absorbed": 4998,
+   "replayed": true,
+   "commits_after_kill": 3
+  },
+  "spark-committed": {
+   "expected": 50000,
+   "landed": 50000,
+   "missing": 0,
+   "absorbed": 0,
+   "replayed": false,
+   "commits_after_kill": 4
+  }
+ },
+ "late": {
+  "late-control": {
+   "check": "fail",
+   "passes_planned": 1,
+   "missing_after_pass": 0
+  },
+  "late-before": {
+   "check": "pass",
+   "passes_planned": 0,
+   "missing": 1
+  },
+  "late-after": {
+   "check": "fail",
+   "passes_planned": 1,
+   "missing": 1,
+   "missing_after_pass": 0
+  }
+ },
+ "window_ms": {
+  "median_between": [
+   100,
+   300
+  ]
+ }
+}
