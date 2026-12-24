@@ -10,14 +10,12 @@ import uuid
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
 from importlib.resources import files
-from types import SimpleNamespace
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any
 
 import psycopg
 import pytest
 from psycopg.types.json import Jsonb
 
-from tributary.stream import job
 from tributary.stream.sink import RECORD_PROGRESS, BatchHealth, ensure_schema, record_health
 from tributary.warehouse.stream_health import (
     RecordingGap,
@@ -26,9 +24,6 @@ from tributary.warehouse.stream_health import (
     uncovered_spans,
     window_counts,
 )
-
-if TYPE_CHECKING:
-    from pyspark.sql.streaming.listener import QueryProgressEvent
 
 pytestmark = pytest.mark.warehouse
 
@@ -176,54 +171,21 @@ def gaps(conninfo: str, query: str, start: datetime = DAY) -> list[tuple[int | N
     ]
 
 
-def progress(query: str, batch_id: int, start: int, end: int, dropped: int) -> QueryProgressEvent:
-    """The listener's event, with the fields the job reads from it."""
-    report = SimpleNamespace(
-        name=query,
-        id="q1",
-        batchId=batch_id,
-        numInputRows=end - start,
-        inputRowsPerSecond=0.0,
-        processedRowsPerSecond=0.0,
-        durationMs={},
-        eventTime={},
-        observedMetrics={},
-        stateOperators=[
-            SimpleNamespace(
-                operatorName="dedupe",
-                numRowsTotal=0,
-                numRowsDroppedByWatermark=dropped,
-                numRowsRemoved=0,
-            )
-        ],
-        sources=[
-            SimpleNamespace(
-                startOffset=f'{{"{TOPIC}":{{"0":{start}}}}}',
-                endOffset=f'{{"{TOPIC}":{{"0":{end}}}}}',
-                latestOffset=None,
-            )
-        ],
-    )
-    return cast("QueryProgressEvent", SimpleNamespace(progress=report))
-
-
-def test_a_batch_whose_counter_write_failed_turns_the_check_red(
-    conninfo: str, query: str, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_a_batch_whose_counter_write_failed_turns_the_check_red(conninfo: str, query: str) -> None:
     """Batch 2 dropped its only row as late and its counters were lost: no sink row, no
-    counters, no replay. All that is left of it is that batch 3 starts past batch 1's end."""
+    counters, no replay. All that is left of it is that batch 3 starts past batch 1's end.
 
-    def fails_once(conn: str, batch: BatchHealth) -> None:
-        if batch.batch_id == 2:
-            raise psycopg.OperationalError("server closed the connection unexpectedly")
-        record_health(conn, batch)
+    That the job's listener swallows the error and records batch 3 is the Spark unit tests'
+    to check: the tests here run without pyspark."""
 
-    monkeypatch.setattr(job, "record_health", fails_once)
-    listener = job.ProgressLogger(conninfo)
-    listener.onQueryProgress(progress(query, 0, 0, 100, 0))
-    listener.onQueryProgress(progress(query, 1, 100, 200, 0))
-    listener.onQueryProgress(progress(query, 2, 200, 201, 1))
-    listener.onQueryProgress(progress(query, 3, 201, 300, 0))
+    record_health(conninfo, span(query, 0, None, 100))
+    record_health(conninfo, span(query, 1, 100, 200))
+    with pytest.raises(psycopg.OperationalError):
+        record_health(
+            "host=127.0.0.1 port=1 connect_timeout=2",  # nothing listens there
+            span(query, 2, 200, 201, dropped_by_watermark=1),
+        )
+    record_health(conninfo, span(query, 3, 201, 300))
     move_into_2001(conninfo, query)
 
     [mine] = [c for c in window_counts(conninfo, DAY, DAY + HOUR) if c.query == query]

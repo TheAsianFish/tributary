@@ -2368,8 +2368,9 @@ one at offset 0), the 24 h window's first batch is compared with the last one
 before it, and a missing first batch is a gap from offset 0. The warehouse
 test
 `test_a_batch_whose_counter_write_failed_turns_the_check_red` reaches the same
-state without a crash, by failing one counter write, which the listener logs
-and swallows; it fails on the old check.
+state without a crash, by failing one counter write; it fails on the old
+check. A Spark unit test checks the other half: the listener logs a failed
+write and still records the next batch.
 
 A gap says "unknown", so it can be a false alarm: at point 5 with no late
 event (the last row of the first table) nothing was lost, and the check would

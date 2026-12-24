@@ -73,7 +73,8 @@ both workflows run by hand on a branch as dry runs.
   without a comment saying why.
 - **Formatted and linted** with ruff (line length 100). Imports sorted by
   ruff.
-- **Tests** live in `tests/unit`, `tests/warehouse` (PostgreSQL only),
+- **Tests** live in `tests/unit`, `tests/warehouse` (PostgreSQL only;
+  CI collects them without the `spark` extra, so they never import pyspark),
   `tests/integration` (the Compose stack), `tests/live`. Unit tests never
   touch the network or Docker; the Anthropic client is replaced
   by the `fake` provider, which replays recordings from

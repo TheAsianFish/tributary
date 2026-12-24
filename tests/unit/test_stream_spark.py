@@ -483,22 +483,32 @@ def test_a_rejected_poison_is_counted_as_future(spark: SparkSession, tmp_path: P
     assert health.dropped_by_watermark == 0
 
 
-def test_a_failed_counter_write_is_logged_and_never_stops_the_query(
+def test_a_failed_counter_write_is_logged_and_the_next_batch_is_still_recorded(
     spark: SparkSession, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from tributary.stream import job
+    from tributary.stream.sink import BatchHealth
 
     _, progress = run_skew(spark, tmp_path, 300)
+    written: list[int] = []
 
-    def refuse(_conninfo: str, _health: object) -> None:
-        raise OSError("connection refused")
+    def fails_once(_conninfo: str, health: BatchHealth) -> None:
+        if health.batch_id == 1:
+            raise OSError("connection refused")
+        written.append(health.batch_id)
 
-    monkeypatch.setattr(job, "record_health", refuse)
+    monkeypatch.setattr(job, "record_health", fails_once)
+    listener = job.ProgressLogger("dbname=x")
     with capture_logs() as logs:
-        job.ProgressLogger("dbname=x").onQueryProgress(
-            cast("QueryProgressEvent", ProgressEvent(progress[0]))
-        )
-    assert [e["event"] for e in logs] == ["stream.progress", "stream.health_not_recorded"]
+        for batch in (0, 1, 2):
+            listener.onQueryProgress(cast("QueryProgressEvent", ProgressEvent(progress[batch])))
+    assert written == [0, 2]
+    assert [(e["event"], e["batch_id"]) for e in logs] == [
+        ("stream.progress", 0),
+        ("stream.progress", 1),
+        ("stream.health_not_recorded", 1),
+        ("stream.progress", 2),
+    ]
 
 
 def test_without_a_database_the_logger_only_logs(
