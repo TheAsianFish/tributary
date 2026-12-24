@@ -1,6 +1,6 @@
 """``make bench-crash``: the warehouse batch killed between each pair of the job's own writes.
 
-A micro-batch of the ``warehouse`` query is six writes in a fixed order: Spark logs
+A micro-batch of the ``warehouse`` query is five kinds of write in a fixed order: Spark logs
 its offsets (``offsets/N``), the sink commits each partition's transaction, the sink
 writes the batch's row in ``ops.stream_progress``, Spark writes ``commits/N``, and the
 progress listener adds the batch's loss counters and offsets to that row. ``make bench``

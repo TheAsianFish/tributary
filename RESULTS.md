@@ -2279,9 +2279,10 @@ partition in a transaction of its own, then writes the batch's row in
 adds the batch's loss counters and Kafka offsets to that row. No transaction
 spans two of them. M5's kills found two of the gaps by polling; `make
 bench-crash` stops the job inside every one, by a hook the benchmark passes
-to the sink. It is ALICE's method (Pillai et al., OSDI 2014): enumerate the
+to the sink. The idea is ALICE's (Pillai et al., OSDI 2014): enumerate the
 states a crash can leave between an application's writes instead of sampling
-them. The guarantee under test is Spark's own: `foreachBatch` is documented
+them. ALICE does it for file system calls and what a power loss may reorder;
+this does it for one job's five kinds of write and a killed process. The guarantee under test is Spark's own: `foreachBatch` is documented
 as at-least-once, and exactly-once only if the write is idempotent.
 
 **How it ran.** The committed sample (50,000 events) loaded into a fresh
@@ -2317,8 +2318,10 @@ come from the control.
 <!-- /bench:crash -->
 
 Every cell matched. A second full run, on recreated topics and the fixed
-code, gave the same counts at every point. The table alone would say the job is safe at every point,
-and for the 50,000 on-time events it is. The last column is the problem.
+code, gave the same counts at every point (of that run, only its two no-kill
+traces are committed; every file names the commit it ran on). The table alone
+would say the job is safe at every point, and for the 50,000 on-time events it
+is. The last column is the problem.
 
 ### The point where a lost event leaves no trace
 
@@ -2389,7 +2392,9 @@ run's batches:
 
 It moves with the load: the second full run's control
 ([`control-2.json`](bench/results/m14-crash/control-2.json)), with an image
-build on the same four cores, had a median of 188 ms and a maximum of 537 ms.
+build on the same four cores, had a median of 188 ms and a maximum of 537 ms,
+and in the killed runs, two at a time on those cores, the medians were 154 to
+398 ms and the longest single window 870 ms (from their committed traces).
 Spark does not wait for the listener: the next batch's offsets were logged
 before these counters arrived every time. If one batch runs per 2 s trigger,
 139 ms is about 7% of the time (arithmetic, not a measurement). M5's untargeted

@@ -30,7 +30,7 @@ reconciliation pass has covered and, if there are any, runs one pass from the
 first of them (`tributary stream reconcile --start uncovered`: the topic read up
 to the committed offsets, every event classed as landed, rejected or missing, the
 missing ones written back to `raw.recentchange`). With nothing uncovered it
-is skipped and costs two queries. `check_stream` runs whatever happened to the
+is skipped and costs a few short queries. `check_stream` runs whatever happened to the
 pass (`all_done`): a failed pass leaves the drops uncovered, so the check
 reports them. The pass needs the broker and a JVM, which the Airflow image
 carries for this task alone.

@@ -313,9 +313,10 @@ partition, the sink's progress row, Spark's commit, the loss counters.
 turn, against a prediction committed first. The table came out complete every
 time, and the replay absorbed exactly the rows predicted (0, 1,678, 3,358 or
 4,998 of a 4,998-row batch). The finding was in the bookkeeping. Between
-Spark's commit and the counters, 139 ms at the median, a kill left a batch
-that is never replayed and never reported, so a late event dropped in it was
-lost while the check stayed green. The offsets either side of the missing
+Spark's commit and the counters (139 ms at the median with the job running
+alone, longer under load), a kill left a batch that is never replayed and
+never reported, so a late event dropped in it was lost while the check stayed
+green. The offsets either side of the missing
 batch give it away, and that is what the check reads now.
 
 **The lake copy has no primary key, so it is checked instead.** The Iceberg
