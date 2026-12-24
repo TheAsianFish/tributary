@@ -5,8 +5,10 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -17,8 +19,11 @@ pytest.importorskip("pyspark")
 
 from bench import crash
 from bench.crash_job import RUN_ENV, Kill, Spec, Tracer, kill_marked, marked_processes, read_trace
+from tributary.config import Settings
 from tributary.events import event_id, event_time
+from tributary.stream import reconcile
 from tributary.stream.sink import SinkResult
+from tributary.warehouse import stream_health
 
 
 def at(ms: int) -> str:
@@ -162,6 +167,38 @@ def test_a_kill_reaches_a_child_in_another_process_group() -> None:
     while marked_processes(run) and time.monotonic() < deadline:
         time.sleep(0.01)
     assert marked_processes(run) == []
+
+
+def test_the_before_arm_does_not_change_a_check_on_another_thread(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """``late-before`` and ``late-after`` run side by side; only the first may ignore gaps."""
+    real = stream_health.recording_gaps
+    patched, other_checked = threading.Event(), threading.Event()
+
+    def check_stream(*_args: object, **_kwargs: object) -> bool:
+        reads_gaps = stream_health.recording_gaps is real
+        if reads_gaps:
+            other_checked.set()
+        else:
+            patched.set()
+            other_checked.wait(0.5)  # leave the patch in place for the other arm to run into
+        return reads_gaps
+
+    monkeypatch.setattr(stream_health, "check_stream", check_stream)
+    monkeypatch.setattr(stream_health, "summary", lambda check: [check])
+    monkeypatch.setattr(reconcile, "plan_pass", lambda *_args: None)
+    monkeypatch.setattr(crash, "absent_ids", lambda *_args: [])
+
+    def judge(name: str) -> bool:
+        checked: bool = crash.judge_late(Settings(), crash.BY_NAME[name], {}, [])["check"]
+        return checked
+
+    with ThreadPoolExecutor(2) as pool:
+        before = pool.submit(judge, "late-before")
+        assert patched.wait(10)
+        after = pool.submit(judge, "late-after")
+        assert (before.result(10), after.result(10)) == (False, True)
 
 
 def test_every_committed_run_matches_the_prediction_made_before_it() -> None:

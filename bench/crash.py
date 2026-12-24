@@ -39,6 +39,7 @@ import statistics
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
 from collections.abc import Iterable, Mapping, Sequence
@@ -524,6 +525,11 @@ def counter_windows(events: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
 # ------------------------------------------------------------- the check and the plan
 
 
+CHECKING = threading.Lock()
+"""Held around every check: ``before`` patches the module for the whole process, and runs
+judged on other threads must not read their gaps through its patch."""
+
+
 def judge_late(
     settings: Settings, point: Point, env: Mapping[str, str], ids: Sequence[str]
 ) -> dict[str, Any]:
@@ -539,7 +545,7 @@ def judge_late(
         if point.arm == "before"
         else nullcontext()
     )
-    with until_m14:
+    with CHECKING, until_m14:
         [check] = summary(check_stream(settings, "bench-crash-1", raise_on_fail=False))
         plan = plan_pass(settings, "uncovered")
     out: dict[str, Any] = {
@@ -565,7 +571,8 @@ def judge_late(
     if done.returncode:
         raise RuntimeError(f"the pass failed:\n{done.stderr[-3000:]}")
     [line] = [ln for ln in done.stdout.splitlines() if ln.startswith("{")]
-    [again] = summary(check_stream(settings, "bench-crash-2", raise_on_fail=False))
+    with CHECKING:
+        [again] = summary(check_stream(settings, "bench-crash-2", raise_on_fail=False))
     out["pass"] = json.loads(line)
     out["check_after_pass"] = again
     out["missing_after_pass"] = len(absent_ids(settings.pg_conninfo, ids))
