@@ -1,4 +1,4 @@
-.PHONY: check fmt lint typecheck test test-integration test-warehouse test-live up up-lakehouse up-airflow up-api down logs demo-data sample-stats dbt eval-guard eval-guard-diff eval-guard-db eval-warehouse eval-agree record serve bird eval eval-link results bench bench-scale bench-query bench-results dist bench-skew bench-poison bench-late
+.PHONY: check fmt lint typecheck test test-integration test-warehouse test-live up up-lakehouse up-airflow up-api down logs demo-data sample-stats dbt eval-guard eval-guard-diff eval-guard-db eval-warehouse eval-agree record serve bird eval eval-link results bench bench-scale bench-query bench-results dist bench-skew bench-poison bench-late bench-crash
 
 check: ## The quality gate (CI runs exactly this)
 	uv run ruff format --check .
@@ -165,6 +165,11 @@ bench-late: ## The sample replayed twice, then 50,000 events with 100 late, 2 re
 	$(MAKE) down
 	$(MAKE) up-lakehouse
 	uv run python -m bench.late run --arm $(ARM)
+
+bench-crash: ## The warehouse batch killed between each pair of the job's own writes (PostgreSQL and Kafka in Compose, Spark on the host, Java 17; ~6 min)
+	docker compose up -d --wait postgres kafka
+	uv run python -m bench.crash run
+	uv run python -m bench.report
 
 bench-results: ## Re-render RESULTS.md's ingest and query tables from bench/results/
 	uv run python -m bench.report
