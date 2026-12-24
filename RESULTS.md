@@ -2296,7 +2296,7 @@ so partitions commit in order. Before it dies the job waits for batch 3's
 counters, so one write is missing at each point and not two. The control ran
 alone; the killed runs, which are counted and not timed, ran two at a time.
 
-`docker compose up -d postgres kafka`, then `make bench-crash`: about 6
+`docker compose up -d postgres kafka`, then `make bench-crash`: about 8
 minutes on 4 vCPU (AMD EPYC 9V45 96-Core Processor), Linux 7.0.0-1024-azure,
 Docker 29.4.2. Cost: $0, no model involved. The control and then
 [`prediction.json`](bench/results/m14-crash/prediction.json) were committed
@@ -2316,7 +2316,8 @@ come from the control.
 | 5 | Spark's commit written, the counters not | 5 / 4 | 4,998 | none | 0 / 0 | 50,000 | 50,000 | 0 / 0 | 4 |
 <!-- /bench:crash -->
 
-Every cell matched. The table alone would say the job is safe at every point,
+Every cell matched. A second full run, on recreated topics and the fixed
+code, gave the same counts at every point. The table alone would say the job is safe at every point,
 and for the 50,000 on-time events it is. The last column is the problem.
 
 ### The point where a lost event leaves no trace
@@ -2337,7 +2338,7 @@ the DAG's task runs.
 | Late event in the table | no | no | no |
 | Batches without counters | none | 4 | 4 |
 | Dropped rows reported | 1 | 0 | 0 |
-| Recording gaps reported (records) | not checked | not checked | 1 (4,999) |
+| Recording gaps reported (records) | 0 (0) | not checked | 1 (4,999) |
 | `stream_loss_warehouse` | fail | pass | fail |
 | Passes the DAG plans | 1 | 0 | 1 |
 | Records the pass read / events it wrote back | 30,008 / 1 | no pass | 30,008 / 1 |
@@ -2345,7 +2346,8 @@ the DAG's task runs.
 | `stream_loss_warehouse` at the end | pass | pass | pass |
 <!-- /bench:crash-late -->
 
-Without the kill, M11 and M12 do their job: one dropped row, a red check, a
+"Before" ran on the code before the fix; `make bench-crash` reproduces it by
+switching the gap check off. Without the kill, M11 and M12 do their job: one dropped row, a red check, a
 pass, the event back. With it, the event was gone and the check was green.
 The counters say "dropped 0" because the sum has no row to add, and nothing
 distinguished "dropped nothing" from "nobody knows".
@@ -2370,7 +2372,9 @@ A gap says "unknown", so it can be a false alarm: at point 5 with no late
 event (the last row of the first table) nothing was lost, and the check would
 now be red until the next pass. That costs one pass. For the lake query there
 is no pass, so a crash there keeps `stream_loss_lake` red until the gap leaves
-the 24 h window.
+the 24 h window. A new checkpoint on a topic whose oldest offsets retention
+has already deleted can also show a gap from offset 0 that no pass can read,
+if its first batch read nothing and so was not recorded.
 
 ### How wide the window is
 
@@ -2383,6 +2387,9 @@ run's batches:
 | 11 | 139 ms | 375 ms | 10 of 10 |
 <!-- /bench:crash-window -->
 
+It moves with the load: the second full run's control
+([`control-2.json`](bench/results/m14-crash/control-2.json)), with an image
+build on the same four cores, had a median of 188 ms and a maximum of 537 ms.
 Spark does not wait for the listener: the next batch's offsets were logged
 before these counters arrived every time. If one batch runs per 2 s trigger,
 139 ms is about 7% of the time (arithmetic, not a measurement). M5's untargeted

@@ -166,7 +166,7 @@ bench-late: ## The sample replayed twice, then 50,000 events with 100 late, 2 re
 	$(MAKE) up-lakehouse
 	uv run python -m bench.late run --arm $(ARM)
 
-bench-crash: ## The warehouse batch killed between each pair of the job's own writes (PostgreSQL and Kafka in Compose, Spark on the host, Java 17; ~6 min)
+bench-crash: ## The warehouse batch killed between each pair of the job's own writes (PostgreSQL and Kafka in Compose, Spark on the host, Java 17; ~8 min)
 	docker compose up -d --wait postgres kafka
 	uv run python -m bench.crash run
 	uv run python -m bench.report

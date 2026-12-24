@@ -203,7 +203,7 @@ table, so use a stack you can throw away; results go to `bench/results/`):
 make bench          # SIGKILL the job and the broker, check exactly-once in both stores, tune, freshness (~1 h)
 make bench-scale    # sustained events/s, p95 and the bottleneck at 1, 3 and 6 partitions (~2 h)
 make bench-skew     # loss against one future-stamped event's skew, Spark local mode, no Compose (~20 min)
-make bench-crash    # the job killed at each point between its own writes; PostgreSQL and Kafka only, Java 17 (~6 min)
+make bench-crash    # the job killed at each point between its own writes; PostgreSQL and Kafka only, Java 17 (~8 min)
 make bench-poison   # one event 23 h ahead in 50,000 on a fresh stack, both sinks (ARM=before: old bound)
 make bench-results  # re-render RESULTS.md's ingest tables from bench/results/
 ```
