@@ -9,6 +9,10 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **A showcase on GitHub Pages (M15).** `site/` replays the recorded crash runs
+  write by write and shows the agent's 40 answers by whether two prompts
+  agreed. It is static and runs on committed recordings; `make site-check`
+  tests it and `pages.yml` deploys it.
 - **`make bench-crash` (M14).** Kills the stream job at each point between its
   own writes, restarts it on the same checkpoint, and records a trace of every
   write, the kill and the replay. All six kills recovered every event, with the

@@ -2428,6 +2428,32 @@ The per-batch traces, with a time for every write, kill and replay, are in
 `bench/results/m14-crash/<run>.json`; a unit test adds each one up and compares
 it with the totals above.
 
+## The showcase (M15)
+
+`site/` is a static page that replays recordings already in this repository;
+it measures nothing new, and no number here comes from it. `make site-data`
+selects what it shows from `bench/results/m14-crash/`,
+`bench/results/m5-bench/fault-*.json`, `eval/results/agree.json`, the BIRD
+reports, the two warehouse reports and the recorded executions.
+
+| What the page shows | How it gets there | What keeps it honest |
+|---|---|---|
+| Events landed, rows absorbed, events missing, batches without counters, for the six kills and the two late-event runs | Added up in the page from the trace, step by step | `node --test` compares all of them, and the checkpoint at the kill, with the totals each run recorded and with the prediction |
+| The agreement split, 22 / 25 against 3 / 15 | Counted in the page from the 40 questions | The build recomputes each question's agreement and correctness from the rows it publishes and stops if a flag disagrees; the browser test filters the list and reads the split |
+| M5's 18 kills, BIRD's 32 / 41 against 6 / 59, both Fisher p values, 37 / 100 (28.2%–46.8%) | Copied from the raw files, marked "recorded" | A unit test finds each in this file, and fails when the page's data is stale |
+| Spark's at-least-once sentence and gpt-4-turbo's 36.0% | Quoted by hand, with source and date | Read again at source on 2026-12-24: Spark 4.1.3's documentation and BIRD's Mini-Dev table |
+
+`make site-check` (type-check, 21 count tests, the build, 5 browser tests in
+headless Chromium): green on 2026-12-24, 4 vCPU, Node 24. The built page is
+140 KB (26 KB gzipped): one HTML, one CSS and one JavaScript file. The
+browser test fails if it asks any other host for anything. Cost: $0.
+
+Two limits. The page's traces are single runs of a benchmark that gave the
+same counts when repeated, so their times are one machine's on one day. And
+step order is the recorded clock's: Spark's own files are read by
+modification time, the other steps by the hook's or PostgreSQL's clock on
+the same host.
+
 ## To measure
 
 | What | Command | Milestone | Cost |
