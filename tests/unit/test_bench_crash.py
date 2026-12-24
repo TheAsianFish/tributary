@@ -162,3 +162,30 @@ def test_a_kill_reaches_a_child_in_another_process_group() -> None:
     while marked_processes(run) and time.monotonic() < deadline:
         time.sleep(0.01)
     assert marked_processes(run) == []
+
+
+def test_every_committed_run_matches_the_prediction_made_before_it() -> None:
+    predicted = crash.read("prediction")
+    for name, want in predicted["points"].items():
+        doc = crash.read(name)
+        got = {**doc["result"], "commits_after_kill": doc["after_kill"]["commits"]}
+        got["replayed"] = doc["result"]["replayed"] == [crash.BATCH]
+        assert {k: got[k] for k in want} == want, name
+    for name, want in predicted["late"].items():
+        doc = crash.read(name)
+        check = doc["check"]
+        got = {**check, "check": check["check"]["status"], "missing": doc["result"]["missing"]}
+        assert {k: got[k] for k in want} == want, name
+
+
+@pytest.mark.parametrize("name", [p.name for p in crash.POINTS])
+def test_a_committed_runs_totals_follow_from_its_trace(name: str) -> None:
+    """The showcase replays the traces, so each must add up to the totals beside it."""
+    doc = crash.read(name)
+    events, result = doc["events"], doc["result"]
+    inserted = sum(int(e["inserted"]) for e in events if e["event"] == "partition_committed")
+    assert inserted == result["landed"] == result["expected"] - result["missing"]
+    assert crash.replay_counts(events).items() <= result.items()
+    assert crash.without_counters(events) == result["batches_without_counters"]
+    assert [e["t"] for e in events] == sorted(e["t"] for e in events)
+    assert len([e for e in events if e["event"] == "kill"]) == (doc["after_kill"] is not None)
