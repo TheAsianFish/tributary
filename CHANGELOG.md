@@ -7,6 +7,24 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- **`make bench-crash` (M14).** Kills the stream job at each point between its
+  own writes, restarts it on the same checkpoint, and records a trace of every
+  write, the kill and the replay. All six kills recovered every event, with the
+  replay absorbing exactly the rows predicted beforehand.
+- `PostgresSink` and `start_warehouse_query` take an optional `on_step` hook,
+  called between the sink's writes.
+
+### Fixed
+
+- **A batch committed without its loss counters was invisible.** The counters
+  are written after Spark's commit, so a job that died in between, or a failed
+  counter write, hid any late event the batch dropped: `stream_loss` stayed
+  green and no pass was planned. A gap in the recorded offsets now fails the
+  check and is reconciled like dropped rows. `stream_loss` details gain
+  `recording_gaps`, `recording_gap_records` and `covered_recording_gaps`.
+
 ## [0.1.0] - 2026-11-14
 
 The first release: the pipeline, the warehouse and lake, the guarded agent, its
