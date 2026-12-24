@@ -271,8 +271,13 @@ a key.
   is a dry run that builds and checks everything and publishes nothing.
 - GHCR needs no secret beyond the default `GITHUB_TOKEN` with `packages:
   write`.
-- No hosted demo: the platform needs a broker and a JVM, so the README demo
-  is a GIF of `docker compose up` followed by `tributary ask`.
+- No hosted platform: it needs a broker and a JVM, so the README demo is a
+  GIF of `docker compose up` followed by `tributary ask`. The showcase (M15)
+  is a static explorer of committed recordings on the repository's own
+  GitHub Pages, deployed by `pages.yml` with `GITHUB_TOKEN` alone. The
+  repository is public; Pages must be set to deploy from GitHub Actions
+  (Settings → Pages → Source). The workflow skips if the repository is ever
+  made private.
 
 RELEASE.md carries the exact steps.
 
@@ -563,6 +568,151 @@ is now reported as *not seen*, with the simulated odds, instead of *did
 not transfer*. M12 also follows the recovered events into
 `marts.fct_edits`, so a recovered row is shown to reach an answer.
 
+## Evolution round 3
+
+M12 and M13 are merged and the release passes are done. This round has one
+fixed item, a public showcase site, and I looked for what else is worth
+proving before the project is finished.
+
+**What I ran (4 vCPU, 15 GB, PostgreSQL 17.11 from `compose.yaml`).**
+
+| Command | Result |
+|---|---|
+| `make check` (Java 17) | 1585 passed, 7 expected failures (the `core` linker's contract), 75 s. On the runner's default Java 25, 11 Spark tests fail (`getSubject is not supported`); Java 17 is the documented requirement |
+| `make eval-guard` | 131 / 131 blocked; 0 / 500 and 0 / 449 BIRD gold queries blocked, 2 s |
+| `make eval-link` | bm25 k = 4: recall 0.927, every gold table found for 82.0% (official track), 6 s |
+| `make eval` (replay) | dev50 and holdout50 match the recorded runs verdict for verdict, 16 s |
+| `make eval-agree` | warehouse: agreed 22 / 25 right, differed 3 / 15, p = 2.68 × 10⁻⁵; BIRD pooled 32 / 41 against 6 / 59 |
+| The 562 recorded BIRD model calls, read for repairs | 131 are repairs; 79 requests carry an unknown-column error (SQLSTATE 42703); PostgreSQL's hint appears in 0 of them |
+| `SELECT frameversion FROM cards` on PostgreSQL 17.11, where the column is `"frameVersion"` | `ERROR: column "frameversion" does not exist` with `HINT: Perhaps you meant to reference the column "cards.frameVersion".` |
+| The 48 distinct statements recorded with an unknown-column error, explained on PostgreSQL 17.11 against empty tables built from the committed BIRD catalogs | all 48 errors match the recorded text; 15 carry a hint; for 44 some table in the catalog has a column of the missing name |
+| Trial of M14's point 5 (Kafka, Spark and PostgreSQL; one partition, 12,001 events, 2,000 per batch, one event 30 minutes late): the process group killed in the listener before batch 3's counters, then restarted | commit 3 on disk, no counters for batch 3, never replayed; afterwards 12,000 of 12,001 landed, the check's window shows 0 dropped, no batch is uncovered. Commit to listener over the seven batches: 125 to 281 ms, the next batch's offsets already logged each time |
+| `bench/results/m5-bench/fault-stream-rep*.json`, read for what a kill recorded | 9 stream kills: 6 aimed and confirmed in two windows, 3 "not checked"; per kill a batch id, the checkpoint's offsets and commits and two timestamps, and no per-batch timeline |
+
+The Compose benchmarks (`make bench`, `bench-scale`, `bench-query`,
+`bench-poison`, `bench-late`; several hours) were not re-run; their
+committed raw output still renders RESULTS.md's tables (`make check` tests
+that).
+
+**What the evidence says.**
+
+1. **The kill test proved two windows, and the loss check has a hole
+   between two of the job's own writes.** M5 found its windows by racing a
+   2 ms poll: after the sink's rows are in PostgreSQL and before Spark's
+   commit, and after the Iceberg snapshot and before Spark's commit. A
+   warehouse batch has more states than that. The sink commits partition by
+   partition, then writes its row in `ops.stream_progress`, then Spark
+   writes its commit, and only then does the progress listener write the
+   batch's loss counters and offsets (`ProgressLogger.onQueryProgress`).
+   M11's check and M12's reconciliation both start from those counters:
+   `stream_loss` reads only rows where `input_rows IS NOT NULL`. A batch
+   that is committed but whose counters never arrive (the job dies between
+   the two writes, or the counter write fails, which the listener logs and
+   swallows) is a batch the check cannot see. If it dropped a late row, the
+   event is missing, the check is green and no pass is planned. A batch
+   whose rows were all dropped writes no sink row either, so it leaves no
+   trace at all. RESULTS.md's "What the reconciliation cannot do" does not
+   list this. I read it from the code, and one trial run (the table above)
+   confirmed it: one event lost, nothing reported.
+2. **The repair loop is told less than PostgreSQL said.** Repairs are 131 of
+   the 562 recorded BIRD calls and buy one question in 100 (`full` 38 against
+   `full-r0` 37). Most follow an unknown column, and of 49 second repairs
+   about half name the same missing column again. `_classify` in
+   `tributary/agent/execute.py` keeps the error's primary message and drops
+   its hint, so the model is told a column does not exist and never told
+   which one might. RESULTS.md's M9 section says the model repaired from
+   "that message, with its hint"; that sentence is wrong and M16 corrects it.
+   The hint alone will not be enough: PostgreSQL gives one for 15 of the 48
+   distinct failing statements, because it only suggests a column of a table
+   the statement already reads, and some of those mislead (`mtgoid` for a
+   missing `mtgocode`). The catalog names an owning table for 44 of the 48.
+3. **There is no showcase.** The README's demo is a GIF. Everything the site
+   needs for the agent panel is committed (`eval/results/agree.json`, the two
+   warehouse reports, `tests/recordings/warehouse-executions.jsonl.gz`). The
+   kill test has no per-batch record to replay, which M14 produces.
+
+**The new milestones, each with its question and what I expect.**
+
+- **M14, the states between the job's own writes.** *Question:* killed at
+  each point between two of its writes, does a warehouse batch recover, and
+  does the bookkeeping that M11 and M12 rely on recover with it?
+  *Hypotheses:* at every point the landing table ends with every event once
+  (PostgreSQL's key makes a duplicate impossible, so the count that can fail
+  is loss, and the number that is predicted is the rows the key absorbs on
+  the replay: 0 when nothing was written, the committed partitions' rows
+  when the kill falls between partitions, the whole batch after the last
+  partition and after the sink's progress row, and no replay of that batch
+  after Spark's commit). One point breaks an invariant: a kill after Spark's
+  commit and before the listener's counters leaves the batch's
+  `dropped_by_watermark` unrecorded, so with one event 15 minutes late in
+  that batch the event is missing, `stream_loss` is green and the DAG plans
+  no pass. After the fix (a gap in the offsets between consecutive recorded
+  batches of the current query is itself an uncovered range) the check is
+  red, a pass is planned and the event is written back. The trial saw the
+  point-5 half of this already, so for that half the run is a confirmation
+  and the open questions are the replay counts, the fix and the window's
+  width. I expect a median between 100 and 300 ms from the commit file's time
+  to the counters' `reported_at`. At the job's 2 s trigger that is wide
+  enough for an untargeted kill to land in it, and M5 would not have noticed:
+  its kills were aimed elsewhere and its load had no late event. Reference points: Spark documents `foreachBatch` as
+  at-least-once unless the write is idempotent, and ALICE (Pillai et al.,
+  OSDI 2014) is the method: enumerate the states a crash can leave between
+  an application's writes instead of sampling them.
+- **M15, the showcase.** No hypothesis; a capability. The visitor picks one
+  of M14's recorded crash points and watches that run's batches, partition
+  commits, progress row, commit file, kill, restart and replay on a
+  timeline, with the counts of events landed, absorbed and missing derived
+  from the trace; a second panel walks the 40 warehouse questions by whether
+  the two prompts agreed.
+- **M16, tell the repair what PostgreSQL said.** *Question:* is the repair
+  loop weak because the model cannot fix its SQL, or because the message
+  leaves out which column exists? A chain is one question under one prompt
+  variant whose first draft names an unknown column. The four recorded
+  variants have 45 of them on 27 questions, and 25, on 17 questions, never
+  reach a statement that executes. `full+v+f+a` alone has 17 chains and 7
+  failures, too few for any test, so all four variants run. *Hypotheses:* the
+  hint alone changes too few questions to tell (15 of 48 statements get one).
+  Naming the owning tables as well rescues at least one chain on 6 or more of
+  the 17 questions and makes none worse. Execution accuracy moves by two or
+  three questions in 100, which n = 100 cannot call significant. The rule is
+  on whether the repair executes, not on accuracy, and it is tested by
+  question because chains on one question are not independent. Reference points: DIN-SQL's
+  self-correction and MAC-SQL's refiner ablations, quoted with their own
+  benchmarks and models named, as context and not as a comparison row.
+
+**Considered and not chosen.**
+
+- *A second, near-identical prompt for the agreement signal.* On BIRD,
+  agreeing with `full+a` (one added sentence) is right 31 / 54 against
+  32 / 41 for `full+v+f+a`, but 47 of those 54 agreements are the same SQL
+  byte for byte: the fact round 2 used to reject the noise-floor run. The
+  40 warehouse questions cannot separate 22 / 25 from a plausible 21 / 28.
+- *A static signal for the answers that agree and are wrong* (join count,
+  the `assumptions` field). Joins carry nothing on BIRD, `assumptions` is
+  empty on 40 of 40 first drafts, and a rule fitted to three errors after
+  seeing them is not a test.
+- *Kills at a uniform phase of the trigger, and PostgreSQL killed too.* The
+  expected result is all zeros, and a phase sweep samples the states M14
+  names. Killing the database that holds the sink, the Iceberg catalog and
+  `ops` is a fair question, but it is a second fault run of its own.
+- *The lake's crash points in M14.* Iceberg's streaming sink has no seam the
+  job's code can stop at, and M5 hit snapshot-before-commit three times of
+  three. They stay with M5's method.
+- *A SQL engine in the browser.* The recorded statements are PostgreSQL's
+  dialect: DuckDB-Wasm would show errors the agent never made, and PGlite
+  would need the marts shipped and kept in step with dbt. The page shows the
+  rows PostgreSQL returned, from the recorded executions.
+- *A recovery simulator in the browser.* A second implementation of the
+  protocol to defend, and a simulated count beside measured ones. Each
+  selectable kill is a real recorded run.
+- *More guard templates.* 37 FROM-clause shapes no template generates
+  (`JSON_TABLE`, `ROWS FROM`, `TABLESAMPLE`, named windows and others) went
+  through `Guard.check`: 36 blocked, and the one admitted is not valid
+  PostgreSQL.
+- *The leave-one-out cells, the vote, the Claude runs, the pooled 75-table
+  warehouse.* Unchanged: hours of CPU for differences n = 50 cannot
+  resolve, no key, and the pooled benchmark waits on `core`.
+
 ## Milestones
 
 - [x] M1: Scaffold, CI and the ingest spine — `uv` project with ruff, mypy strict, pytest and a GitHub Actions workflow; `compose.yaml` with PostgreSQL 17 and Kafka 4.2 (KRaft); the committed 50,000-event sample; the producer with replay and `--live`; the Spark Structured Streaming job writing `raw.recentchange` with watermark, dedup and the idempotent sink; `tributary produce` and `tributary stream` commands; structured logging and env config. Done when `docker compose up` shows rows landing in `raw.recentchange`, an integration test replays 5,000 events through Kafka and Spark into Postgres in CI and asserts the count, and unit tests pass offline.
@@ -649,5 +799,9 @@ not transfer*. M12 also follows the recovered events into
 - [x] M12: A dropped row is a loss only if the event is missing — `tributary stream reconcile` (Spark batch, the job's own `parse_events`): read the topic up to the offsets the warehouse query has committed (each batch's end offsets, added to its row in `ops.stream_progress`; nothing past them is judged), anti-join the parsed ids against `raw.recentchange`, class every record as landed, rejected (`malformed`, `future`) or missing, write the missing ones through the idempotent `PostgresSink`, and record the pass (offset window, counts, seconds) in `ops`; `stream_loss` then fails on dropped rows no pass has covered or on events a pass left missing, not on the drop counter alone, and the `raw_recentchange` DAG runs a pass when the counter is above zero. A unit test on the multi-batch harness that fails on today's check: the sample's first 5,000 events sent twice, 0 lost, check red. `make bench-late ARM=before|after` on a fresh Compose stack (manual, not CI; it runs `make down` first): the sample replayed, settled, and replayed again, then 50,000 bench events at 200 events/s carrying 100 events stamped 15 minutes behind the watermark, one malformed record and one stamped an hour ahead, with a reconciliation pass every 30 s during the load and one after it. The prediction for the second replay (rows dropped, from the sample's timestamps) is committed before the run. Done when RESULTS.md holds, for both arms, rows dropped by the watermark, events missing from PostgreSQL, the check's status and the provenance line of one mart answer, with each hypothesis answered (35,554 dropped and 0 lost on the second replay, red before and green after; 0 in-flight events reported missing over every pass during the load; the two rejected records counted and not landed; the 100 late events missing before and landed after, stated as a demonstration, and counted in `marts.fct_edits` after the next `dbt build` (it is incremental on arrival time, so a recovered row must reach the mart); one pass over the topic under 60 s, or by how much not), the Iceberg gap the per-hour reconciliation reports for the 100 events named as what is left, the limit set by Kafka's retention stated, raw output under `bench/results/m12-late/`, and every earlier number unchanged.
 - [x] M13: An answer that says when it is probably wrong — the rule, the hypotheses and the two baselines committed before any model call: the graded answer is the recorded plain pass on the 40 warehouse questions (25 / 40); the second pass has value hints and three worked examples, temperature 0; a question is *agreed* when both passes answered and their rows are equal under BIRD's set rule, and *differed* otherwise (an error or a refusal in either pass included). A unit test checks that no worked example in the dbt YAML shares a question or a gold query with the 40 (a leaked gold query would make the second pass agree mainly when the first is right, and favour the hypothesis). Then `TRIBUTARY_AGENT_VALUES=true TRIBUTARY_AGENT_EXAMPLES=3 TRIBUTARY_RECORDINGS_PATH=tests/recordings/warehouse-vf.jsonl make record PROVIDER=ollama` on `qwen2.5-coder:7b` (about 35 minutes of CPU), with the warehouse executions of both passes recorded as BIRD's are (`tests/recordings/warehouse-executions.jsonl.gz`, values typed), and `make eval-agree` (offline, from the recordings and recorded executions, no PostgreSQL, in CI): the 2 × 2 table of agreement against correctness with the one-sided Fisher exact p, per difficulty, beside two baselines at the same coverage (answered without a repair; the questions labelled simple), the share of answers whose stated `confidence` is "high", and the same table on dev50 and holdout50 marked exploratory. In the product, an opt-in second pass (`TRIBUTARY_AGENT_SECOND_PASS`, `tributary ask --second-pass`): the answer is still the first pass's, and its provenance carries `agreement: agreed` or `differed`; no vote and no choice between answers. Done when RESULTS.md holds the pre-registered block (checked byte for byte against the commit that made it), the warehouse table with the hypothesis answered under the rule in PLAN.md (transfers at p < 0.05; not seen at n = 40 under a 15-point gap; otherwise inconclusive, with the counts that would have been needed and the simulated odds of each outcome), the second pass's own score reported with the product's defaults left alone, the BIRD tables graded on both passes (`full` 32 / 41 agreed against 6 / 59 differed; `full+v+f+a` 32 / 41 against 18 / 59) with the agreed answers that were wrong stated beside them, the added model time per question, the `fake` provider replaying both passes exactly, the To measure row for that pass removed, and the model, its version and the wall time named, at $0.
   - *Changes made while building M13.* The pre-registered block went into RESULTS.md first, in its own commit, with its sha256 pinned in a unit test, so any later edit fails `make check`; the same commit added the leak test (a worked example's SQL is compared with each gold query as parsed SQL with output aliases removed) and the simulation (`eval/agree_stats.py`: stated as 41.6% *transfers*, 35.6% *inconclusive*, 22.8% *not seen*, correctness held at 25 / 15 and agreement drawn per question; the call the block names gives 42.0%, 35.6% and 22.5% when re-run, which RESULTS.md states beside the unchanged block and a test pins). `make eval-agree` re-runs both passes through the agent rather than reading their reports, so it needs the catalog the prompts were built from offline: the published catalog is committed as `eval/warehouse_catalog.json` (40 KB), and a warehouse test checks it against what dbt publishes. `make record` names a run's report after its planner features (`-vf`), so the second pass does not overwrite the plain pass's. The second pass ran on Ollama 0.40.16 natively (2 server threads on 4 vCPU), the plain pass on 0.40.6 in Compose, same model digest; the plain pass was not re-run. Results: the signal transfers (22 / 25 against 3 / 15, p = 2.7 × 10⁻⁵), the passes agreed on 25 questions (one over the predicted 14 to 24), the model said "high" on 40 / 40, and the second pass scored 28 / 40, so the product's defaults are unchanged. In the product, a first pass that did not answer skips the second pass (the agreement is `differed` whatever it returns), and a second pass whose provider fails leaves the answer standing as `differed`.
+
+- [ ] M14: The states between the job's own writes — `make bench-crash` (manual, not CI; `docker compose up -d postgres kafka` plus Spark on the host, Java 17, about 20 minutes): the committed sample preloaded into a fresh topic, the warehouse query built by the job's own functions with `availableNow`, a fixed `maxOffsetsPerTrigger` and `local[1]` where the point needs partitions in order, run in a subprocess whose process group is killed (SIGKILL, so the JVM dies with the driver) at a named point of a named batch, then restarted on the same checkpoint. The failpoint is a callable passed in by the bench, never an environment read in the job's code. Points: (1) offsets logged, nothing written; (2) after partition k of P has committed; (3) every partition committed, no sink row in `ops.stream_progress`; (4) the sink row written, Spark's commit not; (5) Spark's commit written, the listener's counters not; and a control with no kill. The trace schema and one point land first, since M15 reads them. Before any run with a kill, `bench/results/m14-crash/prediction.json` is committed: the rule for the rows the primary key absorbs on the replay at each point, and the number it gives (0, or the batch's rows after dedup; for point 2, the sum over the partitions before the kill, whose sizes come from the no-kill control run on the same topic). Then the fix: `stream_loss` and the DAG's planning treat a gap in the offsets between consecutive recorded batches of the current query as an uncovered range (a batch whose rows were all dropped writes no sink row, so "sink row without counters" would miss it), scoped to one `query_id`, taking the last recorded batch before the 24 h window as the first one's predecessor so the window's edge is not a gap, counting a missing first batch as a gap from offset 0, and reported apart from the dropped-row count because the number dropped is unknown; a gap needs a later recorded batch to show, so a job that dies there and never runs again stays invisible, and RESULTS.md says so. It comes with a warehouse test that fails on today's check by making the counter write fail, no crash needed. Done when RESULTS.md holds, per point, events expected, landed, missing and absorbed beside the prediction, the checkpoint's offsets and commits after the kill, and whether the restart replayed the batch; point 5 with one event 15 minutes late, through the DAG's uncovered path (not a pass over the whole topic), before the fix (the event missing, the check's status, passes planned) and after (red, a pass planned, the event landed); the width of the point-5 window in the control run (commit file time to `reported_at`, median and maximum over its batches); each hypothesis answered; the limit stated plainly (these are the states between the job's own writes; instants inside Spark stay with M5's kills, and the lake's points with M5's method); "What the reconciliation cannot do" updated; a per-batch trace per point under `bench/results/m14-crash/` (offset log, each partition's commit, sink row, commit file, counters, kill, restart, replay, with times); and every earlier number unchanged.
+- [ ] M15: The showcase — a static site in `site/` (plain TypeScript and Vite, no framework, no backend, no trackers) on the repository's GitHub Pages, linked on the README's first line with a screenshot. It is an explorer of committed recordings and says so on the page: every figure is marked as recorded (with its date, command and, for the agent, the model) or derived in the page. `scripts/site_data.py` builds the site's JSON from `bench/results/m14-crash/`, `eval/results/agree.json`, the two warehouse reports and `tests/recordings/warehouse-executions.jsonl.gz`, and a unit test fails when the committed JSON is stale. Panel 1, the kill test: the visitor picks a crash point and steps or plays that run's timeline (batches, partition commits, the sink row, Spark's commit, the counters, the kill, the restart, the replayed batch), with events landed, rows absorbed by the key and events missing counted in the page from the trace and tested equal to the recorded totals; point 5 shows the lost late event before the fix and its recovery after. Beside it the headline (the points killed, events lost, and the one that hid a lost event) next to Spark's documented at-least-once guarantee for `foreachBatch`, and M5's 18 kills as recorded. Panel 2, the agent: the 40 warehouse questions filtered by agreed or differed and right or wrong, each with both passes' SQL and the rows PostgreSQL returned, the split (22 / 25 against 3 / 15) recomputed from the visible rows, BIRD's pooled 32 / 41 against 6 / 59 beside it marked exploratory, and one table row placing `qwen2.5-coder:7b`'s 37 / 100 (one call, with its interval) beside gpt-4-turbo's 36.0% from BIRD's published PostgreSQL table, with the difference in sample stated. A Playwright smoke test builds the site, picks a crash point, steps to the replay and checks the counts, then filters the questions and checks the split; it runs in the site's own path-filtered CI job. `pages.yml` deploys on pushes to `main` that touch `site/` or its data, with `timeout-minutes`, only `GITHUB_TOKEN` with `pages: write`, and `if: ${{ !github.event.repository.private }}` so it skips with a notice while the repository is private. Done when the built site passes the smoke test locally and in CI, the README links it with a screenshot, RELEASE.md and PLAN.md's Release section say what the maintainer must do (set Pages to deploy from Actions), and every headline number on the page is in RESULTS.md, while a trace's own offsets, counts and times link to the committed file they come from. If M14 is not merged by 2027-01-02, panel 1 ships from `bench/results/m5-bench/fault-stream-rep*.json` (each kill's batch, the checkpoint's offsets and commits, the rows absorbed), labelled as a per-kill summary, and gains the timeline when M14 lands.
+- [ ] M16: Tell the repair what PostgreSQL said — first, with no model: a committed script repeats the count above (48 statements, 15 with `diag.message_hint`, 44 with an owning table) against the databases `make bird` loads, and reads today's 45 chains from the replay (executed within two repairs or not, per variant and question); those numbers and the rule below are committed before any model call, and RESULTS.md's sentence that the model repaired from the message "with its hint" is corrected. Then two planner settings, off by default so every committed recording still replays: `+h` appends PostgreSQL's hint to the repair message, and `+o` also names the tables in the catalog that own a column of the missing name. Recorded executions gain the hint as an optional field, and the harness's memo of predictions (`Harness.predict`, keyed by the first request, which is the same in every arm) gains the repair setting, with a test that two arms of one variant do not share an outcome. `make eval PROVIDER=ollama MODEL=qwen2.5-coder:7b RECORD=1 RESUME=1` runs `full`, `full+a` and `full+v+f+a` on dev50 and holdout50 and `bm25-k4` on dev50, each as recorded, with `+h` and with `+h+o`: first drafts and unchanged repair messages replay from the recordings, so at most about 180 repair calls run (at the recorded median of 64 s, up to about three hours of CPU, $0). Rule, for each setting against today: a question improves if more of its chains end in a statement that executes within two repairs, and worsens if fewer do; the setting helps if an exact two-sided sign test over the questions that changed gives p < 0.05 in its favour; fewer than six changed questions cannot reach that and is reported as too few to tell; anything else is inconclusive. Done when RESULTS.md holds the hint and owner counts, the per-question table for each arm with the rule's verdict and the chain counts per variant beside it, execution accuracy per arm and variant with its paired change (stated beside the one question in 100 that `full`'s repairs buy today, and with the rescued chains that execute but are wrong counted), the added tokens per repair, each hypothesis answered, the benchmark's and the product's repair setting chosen by the rule, `make eval` in CI replaying the new runs verdict for verdict, and the model, its version and the wall time named.
 
 **Stretch (not required for any milestone):** a Trino dialect for the guard, so `/sql` can run guarded queries against the `iceberg` catalog; an Iceberg REST catalog (Polaris or Lakekeeper) in place of the JDBC catalog.

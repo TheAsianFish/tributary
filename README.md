@@ -20,7 +20,7 @@ every claim about it is a command that re-runs the measurement.
 
 ![Demo: the running Compose stack, the 50,000 sample events in PostgreSQL once each, guarded queries through tributary sql (a DELETE and a disguised pg_terminate_backend both blocked), and a question answered by tributary ask with its SQL and provenance](docs/demo.gif)
 
-**Status: release 0.1.0, and all thirteen milestones in
+**Status: release 0.1.0, and the first thirteen milestones in
 [PLAN.md](PLAN.md) done.** What was measured, in six lines (the
 [full table](#results) is below, and [RESULTS.md](RESULTS.md) has each
 number's command and raw output; every model call ran on a local model, $0):
@@ -665,7 +665,7 @@ the release steps and [CHANGELOG.md](CHANGELOG.md) what each version holds.
 
 ## Roadmap
 
-All thirteen milestones in [PLAN.md](PLAN.md) are done, on local-model
+The first thirteen milestones in [PLAN.md](PLAN.md) are done, on local-model
 recordings where they named Claude (there was no API key). M10 tested the
 benchmark default on 50 questions that did not pick it, under a rule
 written down first. M11 bounded how far ahead of the clock one event may be,
@@ -677,7 +677,28 @@ under a rule fixed first, whether two prompt passes agreeing says an answer
 is right (it does: 22 / 25 against 3 / 15), and shows that agreement with
 the answer behind an opt-in second pass.
 
-Next:
+Planned next, in this order ([PLAN.md](PLAN.md), "Evolution round 3"):
+
+- **M14, the states between the job's own writes** (`make bench-crash`).
+  The kill test aimed at two windows. This one kills a warehouse batch at
+  each point between two of its writes (offsets logged, between partition
+  commits, before and after the sink's progress row, after Spark's commit)
+  and predicts the replay at each. One of them hides a lost late event from
+  the `stream_loss` check, as a trial run showed: the batch's loss counters
+  are written after Spark's commit, and a batch that never records them is
+  invisible to the check and to reconciliation. The milestone closes that.
+- **M15, a live showcase** on GitHub Pages: pick a recorded crash point and
+  watch the batch recover on a timeline, and walk the 40 warehouse questions
+  by whether the two prompts agreed. It replays committed recordings and
+  says so.
+- **M16, tell the repair what PostgreSQL said.** Repairs are 131 of the 562
+  recorded BIRD calls and buy one question in 100. The repair message drops
+  PostgreSQL's hint, and PostgreSQL has one for only 15 of the 48 failing
+  statements, while the catalog names an owning table for 44. Two settings,
+  the hint and the owning tables, measured on whether the repaired query
+  runs, under a rule written down first.
+
+After those:
 
 1. **Claude numbers.** The 40 warehouse questions and BIRD dev50 on Claude
    Haiku 5.5 and Opus 5.5, recorded so CI replays them. RESULTS.md lists the
