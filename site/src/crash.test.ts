@@ -56,6 +56,12 @@ test("a batch with its commit file is not replayed and its counters stay missing
 test("the late event stays lost before the fix and comes back after it", () => {
   const before = finalState(run("late-before"), crash.partitions);
   const after = finalState(run("late-after"), crash.partitions);
+  const checks = (id: string) => {
+    const r = run(id);
+    return steps(r).flatMap((s, i) => (s.event === "check" ? [stateAt(r, crash.partitions, i).check] : []));
+  };
+  assert.deepEqual(checks("late-before"), ["pass"]);
+  assert.deepEqual(checks("late-after"), ["fail", "pass"]);
   assert.deepEqual([before.landed, before.check], [50_000, "pass"]);
   assert.deepEqual([after.landed, after.check], [50_001, "pass"]);
 });

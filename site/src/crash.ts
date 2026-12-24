@@ -238,7 +238,7 @@ export function narrate(run: Run, step: Step): string {
     case "plan":
       return step.passes === 0
         ? "Airflow plans no reconciliation pass. Nobody is told that an event is missing."
-        : "Airflow plans a reconciliation pass over the gap.";
+        : "Airflow plans a reconciliation pass, from the start of the gap to the end of the topic.";
     case "pass":
       return `The pass reads ${n(step.records)} records from Kafka and writes ${plural(step.recovered, "missing event")} back.`;
     default:
