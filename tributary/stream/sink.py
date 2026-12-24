@@ -14,8 +14,9 @@ from __future__ import annotations
 import time
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from datetime import UTC, datetime
+from functools import partial
 from importlib.resources import files
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING, Literal, NamedTuple, Protocol
 
 import psycopg
 import structlog
@@ -127,6 +128,22 @@ class SinkResult(NamedTuple):
     max_event_ts: datetime | None = None
 
 
+Step = Literal["batch_started", "partition_committed", "partitions_committed", "progress_recorded"]
+"""The states of one batch between the sink's own writes, in order: nothing written; one
+partition's transaction committed; every partition committed; the batch's row in
+``ops.stream_progress`` written (what is left is Spark's commit)."""
+
+
+class StepHook(Protocol):
+    """Called as a batch reaches each :data:`Step` (``make bench-crash`` traces and kills here).
+
+    ``partition_committed`` is called on the Spark worker that wrote the partition, with
+    its result, so the hook must be picklable; the others run on the driver.
+    """
+
+    def __call__(self, step: Step, batch_id: int, result: SinkResult | None = None) -> None: ...
+
+
 def ensure_schema(conninfo: str, script: str = "raw.sql") -> None:
     """Run one of the package's idempotent DDL scripts (default: the landing table)."""
     ddl = files("tributary").joinpath("sql", script).read_bytes()
@@ -196,14 +213,15 @@ def _discard(conninfo: str) -> None:
 
 
 def write_partition(
-    conninfo: str,
+    conninfo: str, on_commit: Callable[[SinkResult], None] | None = None
 ) -> Callable[[Iterable[Sequence[object]]], Iterator[SinkResult]]:
     """Build the ``mapPartitions`` function that writes one partition.
 
     The partition is materialised (it is bounded by ``maxOffsetsPerTrigger``) so
     that a write failing on a dropped connection can be retried once on a fresh
     one; the retry is safe because the write is idempotent. Empty partitions do
-    not open a connection. Yields exactly one :class:`SinkResult`.
+    not open a connection. Yields exactly one :class:`SinkResult`. ``on_commit``
+    is called with it once the partition's transaction has committed.
     """
 
     def write(rows: Iterable[Sequence[object]]) -> Iterator[SinkResult]:
@@ -217,7 +235,10 @@ def write_partition(
             _discard(conninfo)
             result = write_rows(_connection(conninfo), batch)
         times = [ts for row in batch if isinstance(ts := row[_EVENT_TS], datetime)]
-        yield result._replace(max_event_ts=max(times, default=None))
+        result = result._replace(max_event_ts=max(times, default=None))
+        if on_commit is not None:
+            on_commit(result)
+        yield result
 
     return write
 
@@ -251,9 +272,17 @@ class PostgresSink:
     so the table's own ``max(event_ts)`` is not a safe "landed up to" mark.
     """
 
-    def __init__(self, conninfo: str, query: str = "warehouse", *, discard: bool = False) -> None:
+    def __init__(
+        self,
+        conninfo: str,
+        query: str = "warehouse",
+        *,
+        discard: bool = False,
+        on_step: StepHook | None = None,
+    ) -> None:
         self._conninfo = conninfo
         self._query = query
+        self._on_step = on_step
         # discard=True: the benchmark's python sink (rows reach the workers, none are written).
         self._discard = discard
         # foreachBatch runs on a py4j callback thread, which does not inherit contextvars.
@@ -261,9 +290,21 @@ class PostgresSink:
 
     def __call__(self, batch_df: DataFrame, batch_id: int) -> None:
         start = time.perf_counter()
-        partition = discard_partition() if self._discard else write_partition(self._conninfo)
+        on_step = self._on_step
+        if on_step is not None:
+            on_step("batch_started", batch_id)
+        partition = (
+            discard_partition()
+            if self._discard
+            else write_partition(
+                self._conninfo,
+                partial(on_step, "partition_committed", batch_id) if on_step else None,
+            )
+        )
         results: list[SinkResult] = batch_df.select(*COLUMNS).rdd.mapPartitions(partition).collect()
         sink_ms = (time.perf_counter() - start) * 1000
+        if on_step is not None:
+            on_step("partitions_committed", batch_id)
         rows = sum(r.rows for r in results)
         if rows == 0:
             self._log.debug("sink.batch_empty", batch_id=batch_id, partitions=len(results))
@@ -284,3 +325,5 @@ class PostgresSink:
             conn = _connection(self._conninfo)
             with conn.transaction(), conn.cursor() as cur:
                 cur.execute(RECORD_PROGRESS, (self._query, batch_id, newest, rows, inserted))
+            if on_step is not None:
+                on_step("progress_recorded", batch_id)

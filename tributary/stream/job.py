@@ -27,6 +27,7 @@ from tributary.stream.sink import (
     BatchHealth,
     Offsets,
     PostgresSink,
+    StepHook,
     ensure_schema,
     record_health,
 )
@@ -152,13 +153,18 @@ def warn_if_discarding(settings: Settings) -> bool:
 
 
 def start_warehouse_query(
-    spark: SparkSession, settings: Settings, *, available_now: bool = False
+    spark: SparkSession,
+    settings: Settings,
+    *,
+    available_now: bool = False,
+    on_step: StepHook | None = None,
 ) -> StreamingQuery:
     """Start Kafka, parse, dedup, PostgreSQL as the ``warehouse`` query.
 
     ``settings.stream_sink`` swaps the write for the benchmark's stage ceilings:
     ``python`` hands every row to the Python workers and drops it, ``noop`` is
     Spark's own sink (the rows never leave the JVM). Neither lands anything.
+    ``on_step`` is the sink's (see :class:`~tributary.stream.sink.StepHook`).
     """
     warn_if_discarding(settings)
     events = parsed_events(spark, settings)
@@ -168,7 +174,7 @@ def start_warehouse_query(
     else:
         discard = settings.stream_sink == "python"
         stream = stream.foreachBatch(
-            PostgresSink(settings.pg_conninfo, QUERY_NAME, discard=discard)
+            PostgresSink(settings.pg_conninfo, QUERY_NAME, discard=discard, on_step=on_step)
         )
     writer = stream.option("checkpointLocation", str(settings.checkpoint_dir))
     if available_now:
