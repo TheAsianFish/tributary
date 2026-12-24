@@ -83,6 +83,7 @@ test("filtering the questions gives the recorded split", async ({ page }) => {
   await expect(shown).toContainText("right on 3 / 15");
   await expect(page.locator("#split")).toContainText("22 / 25");
   await expect(page.locator("#split")).toContainText("3 / 15");
+  await expect(page.locator("#outside")).toContainText("89.0%");
 
   await pick(page, "Agreed");
   await pick(page, "Wrong");

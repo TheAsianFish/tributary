@@ -25,12 +25,15 @@ def test_the_committed_site_data_is_what_the_results_say() -> None:
 
 def test_every_headline_on_the_page_is_in_results_md() -> None:
     crash, agent = site_data.crash_data(), site_data.agent_data()
-    faults, ours, theirs = crash["faults"], agent["one_call"], agent["baseline"]
+    faults, ours = crash["faults"], agent["one_call"]
+    theirs, today = agent["baseline"], agent["current"]
     expected = [
         f"{faults['kills']} kills across {faults['runs']} runs",
         f"{faults['events']:,} events landed exactly once in both stores",
         f"{ours['right']}.0% ({100 * ours['low']:.1f}%\u2013{100 * ours['high']:.1f}%)",
         f"| {theirs['percent']}% |",
+        f"{today['system']} (BIRD's current table, the best PostgreSQL row) "
+        f"| {today['questions']} | {today['percent']}% |",
     ]
     for split in (agent["warehouse"], agent["bird"]):
         for half in ("agreed", "differed"):

@@ -67,6 +67,14 @@ BIRD_BASELINE = {
     "source": "https://github.com/bird-bench/mini_dev#baseline-performance-on-mini-dev-dataset",
     "read": "2026-12-24",
 }
+# The best PostgreSQL row BIRD publishes today, on its 2026 revision of the questions.
+BIRD_CURRENT = {
+    "system": "GPT-6.1 Sol",
+    "questions": 500,
+    "percent": 89.0,
+    "source": "https://huggingface.co/datasets/birdsql/bird_mini_dev#baseline-results",
+    "read": "2026-12-24",
+}
 
 
 class InconsistentData(Exception):  # noqa: N818 (reads as the condition it reports)
@@ -249,12 +257,13 @@ def agent_data() -> dict[str, Any]:
     return {
         "command": "make eval-agree",
         "model": _read(agree.PLAIN.report)["model"],
-        # The day each pass's report entered the repository; RESULTS.md has both runs.
+        # The day the plain pass's report was committed, and the day the second pass ran.
         "recorded": {"plain": "2026-11-09", "second": "2026-11-14"},
         "warehouse": _split(summary["warehouse"]["table"]),
         "bird": _split(summary["bird"]["pooled"]["graded_on"][agree.BIRD_PAIR[0]]),
         "one_call": one_call(),
         "baseline": BIRD_BASELINE,
+        "current": BIRD_CURRENT,
         "questions": questions(summary["warehouse"]),
     }
 

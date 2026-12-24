@@ -28,6 +28,8 @@ export type Split = {
   differed_wrong: number;
 };
 
+type Published = { system: string; questions: number; percent: number; source: string; read: string };
+
 export type AgentData = {
   command: string;
   model: string;
@@ -35,7 +37,9 @@ export type AgentData = {
   warehouse: Split & { p_one_sided: number };
   bird: Split & { p_one_sided: number };
   one_call: { right: number; total: number; low: number; high: number };
-  baseline: { system: string; questions: number; percent: number; source: string; read: string };
+  /** gpt-4-turbo in BIRD's first table, and the best row of its table for the 2026 questions. */
+  baseline: Published;
+  current: Published;
   questions: Question[];
 };
 

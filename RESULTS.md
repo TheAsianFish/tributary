@@ -1650,13 +1650,26 @@ read 2026-11-24). I did not re-run any of those models.
 | llama3-8b-instruct (BIRD's baseline) | 500 | 18.4% |
 | llama3-70b-instruct (BIRD's baseline) | 500 | 29.4% |
 | gpt-4 (BIRD's baseline) | 500 | 35.8% |
-| gpt-4-turbo (BIRD's baseline, the best PostgreSQL row) | 500 | 36.0% |
+| gpt-4-turbo (BIRD's baseline, the best PostgreSQL row of that table) | 500 | 36.0% |
 | `qwen2.5-coder:7b`, `full-r0`: full schema, one call, no repair (this repository) | 100 | 37.0% (28.2%–46.8%) |
 | `qwen2.5-coder:7b`, `full`: up to two repairs | 100 | 38.0% (29.1%–47.8%) |
 | `qwen2.5-coder:7b`, `full+v+f+a`, holdout50 only | 50 | 48.0% (34.8%–61.5%) |
 | `qwen2.5-coder:7b`, `full+v+f+a`, dev50 + holdout50 | 100 | 50.0% (40.4%–59.6%) |
 
-Read it as "beside", not "beats". What is the same: the benchmark, the
+That table is old. With its 2026 revision of the questions BIRD publishes a
+new one ([birdsql/bird_mini_dev](https://huggingface.co/datasets/birdsql/bird_mini_dev#baseline-results),
+read 2026-12-24; one fixed prompt, all 500 questions), and today's models are
+far ahead of every row above. I have not run the revised questions, so these
+rows are a reference and not a like-for-like comparison:
+
+| System | Questions | EX, PostgreSQL |
+|---|---:|---:|
+| GPT-6.1 Sol (BIRD's current table, the best PostgreSQL row) | 500 | 89.0% |
+| Claude Opus 5.5 (BIRD's current table) | 500 | 87.0% |
+| Claude Haiku 5.5 (BIRD's current table) | 500 | 58.6% |
+| Qwen3.6-35B-A3B (BIRD's current table, the lowest row) | 500 | 20.0% |
+
+Read the first table as "beside", not "beats". What is the same: the benchmark, the
 PostgreSQL databases, the metric (BIRD's `calculate_ex`, which the harness
 agrees with on every pair) and the difficulty mix (both subsets are
 stratified 30 / 50 / 20% simple, moderate and challenging, as Mini-Dev is:
@@ -1678,9 +1691,10 @@ stratified 30 / 50 / 20% simple, moderate and challenging, as Mini-Dev is:
 - **The models are two years apart**, and the published table predates the
   label revision pinned here (`mini_dev_pg` of 2025-07-04) and BIRD's
   2026-10-28 annotation update, whose baselines I have not run against.
-- **No top-of-leaderboard system is in that table for PostgreSQL.** BIRD's
-  strongest published Mini-Dev row is SQLite-only (TA + gpt-4o, 63.0%); a
-  7B model on a laptop CPU is not near it, and nothing here claims to be.
+- **The first table's PostgreSQL column stops at gpt-4-turbo.** Its strongest
+  row is SQLite-only (TA + gpt-4o, 63.0%), and the current table's best
+  PostgreSQL row is 89.0%. A 7B model on a laptop CPU is not near either, and
+  nothing here claims to be.
 
 The same-protocol number that would settle it is the 500-question run under
 [To measure](#to-measure) (about 13 h of CPU, $0).
@@ -2441,7 +2455,7 @@ reports, the two warehouse reports and the recorded executions.
 | Events landed, rows absorbed, events missing, batches without counters, for the six kills and the two late-event runs | Added up in the page from the trace, step by step | `node --test` compares all of them, and the checkpoint at the kill, with the totals each run recorded and with the prediction |
 | The agreement split, 22 / 25 against 3 / 15 | Counted in the page from the 40 questions | The build recomputes each question's agreement and correctness from the rows it publishes and stops if a flag disagrees; the browser test filters the list and reads the split |
 | M5's 18 kills, BIRD's 32 / 41 against 6 / 59, both Fisher p values, 37 / 100 (28.2%–46.8%) | Copied from the raw files, marked "recorded" | A unit test finds each in this file, and fails when the page's data is stale |
-| Spark's at-least-once sentence and gpt-4-turbo's 36.0% | Quoted by hand, with source and date | Read again at source on 2026-12-24: Spark 4.1.3's documentation and BIRD's Mini-Dev table |
+| Spark's at-least-once sentence, gpt-4-turbo's 36.0% and GPT-6.1 Sol's 89.0% | Quoted by hand, with source and date | Read at source on 2026-12-24: Spark 4.1.3's documentation and BIRD's first and current Mini-Dev tables |
 
 `make site-check` (type-check, 21 count tests, the build, 5 browser tests in
 headless Chromium): green on 2026-12-24, 4 vCPU, Node 24. The built page is

@@ -220,12 +220,21 @@ const rows = (table: Table): HTMLElement =>
   );
 
 function outside(data: AgentData): HTMLElement {
-  const { one_call: ours, baseline } = data;
+  const { one_call: ours, baseline, current } = data;
   const percent = (value: number) => `${(100 * value).toFixed(1)}%`;
+  const published = (row: typeof baseline, table: string) =>
+    h(
+      "tr",
+      {},
+      h("th", { scope: "row" }, `${row.system} (${table})`),
+      h("td", {}, String(row.questions)),
+      h("td", {}, `${row.percent.toFixed(1)}%`),
+      h("td", {}, "not published"),
+    );
   return h(
     "div",
     {},
-    h("h3", {}, "Beside a published number"),
+    h("h3", {}, "Beside published numbers"),
     h(
       "div",
       { class: "scroll" },
@@ -249,29 +258,25 @@ function outside(data: AgentData): HTMLElement {
             h("td", {}, `${ours.right} / ${ours.total} (${percent(ours.right / ours.total)})`),
             h("td", {}, `${percent(ours.low)}–${percent(ours.high)}`),
           ),
-          h(
-            "tr",
-            {},
-            h("th", { scope: "row" }, `${baseline.system} (published by BIRD)`),
-            h("td", {}, String(baseline.questions)),
-            h("td", {}, `${baseline.percent.toFixed(1)}%`),
-            h("td", {}, "not published"),
-          ),
+          published(baseline, "BIRD’s first table"),
+          published(current, "BIRD’s current table, 2026 questions"),
         ),
       ),
     ),
     h(
       "p",
       {},
-      `These two cannot be told apart. Mine is a stratified sample of ${ours.total} of the ${baseline.questions} questions with my own prompt, on a later revision of the labels, ` +
-        `and its interval contains ${baseline.percent.toFixed(1)}%. The models are also two years apart.`,
+      `The small model is far behind today’s best. It cannot be told apart from ${baseline.system}, a model two years older: mine is a stratified sample of ${ours.total} of the ${baseline.questions} questions with my own prompt, on a later revision of the labels, ` +
+        `and its interval contains ${baseline.percent.toFixed(1)}%. The current table uses revised questions, which I have not run.`,
     ),
     source(
       "recorded",
       "make eval, November 2026: ",
       link(repository("RESULTS.md#beside-birds-published-baselines"), "RESULTS.md"),
-      ". Published row: ",
+      ". Published rows: ",
       link(baseline.source, "bird-bench/mini_dev"),
+      " and ",
+      link(current.source, "birdsql/bird_mini_dev"),
       `, read ${baseline.read}.`,
     ),
   );
