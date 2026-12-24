@@ -41,3 +41,7 @@ tests/dbt/quality_fixtures/logs/
 /catalog/
 eval/results/warehouse-replay.json
 eval/results/bird-replay*.json
+
+# Showcase site
+site/node_modules/
+site/test-results/

@@ -1,0 +1,21 @@
+{
+  "name": "tributary-site",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18"
+  },
+  "scripts": {
+    "dev": "vite",
+    "typecheck": "tsc --noEmit",
+    "test": "node --test 'src/**/*.test.ts'",
+    "build": "vite build",
+    "smoke": "playwright test"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.66",
+    "@types/node": "^24.19.5",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}
