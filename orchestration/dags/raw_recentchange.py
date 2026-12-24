@@ -22,13 +22,15 @@ reaches a table, so no dbt test can see it; the check fails the task (no
 retry) when it is over its threshold, and an answer's provenance names it.
 
 A dropped row is not always a lost event: a redelivered or replayed event is
-dropped as late too, after its first copy landed. So before the check,
-`reconcile_drops` looks for batches whose dropped rows no reconciliation pass
-has covered and, if there are any, runs one pass from the first of them
-(`tributary stream reconcile --start uncovered`: the topic read up to the
-committed offsets, every event classed as landed, rejected or missing, the
+dropped as late too, after its first copy landed. And a batch can be committed
+without its counters (the job died between the two writes, or the second one
+failed), so that nobody knows what it dropped: a gap in the recorded offsets. So
+before the check, `reconcile_drops` looks for dropped rows and gaps no
+reconciliation pass has covered and, if there are any, runs one pass from the
+first of them (`tributary stream reconcile --start uncovered`: the topic read up
+to the committed offsets, every event classed as landed, rejected or missing, the
 missing ones written back to `raw.recentchange`). With nothing uncovered it
-is skipped and costs one query. `check_stream` runs whatever happened to the
+is skipped and costs two queries. `check_stream` runs whatever happened to the
 pass (`all_done`): a failed pass leaves the drops uncovered, so the check
 reports them. The pass needs the broker and a JVM, which the Airflow image
 carries for this task alone.
@@ -52,7 +54,7 @@ from airflow.sdk.exceptions import AirflowFailException, AirflowSkipException
 from tributary.config import get_settings
 from tributary.warehouse import assets
 from tributary.warehouse.refresh import WarehouseError, check_freshness, next_high_water_mark
-from tributary.warehouse.stream_health import StreamLossError, uncovered_batches
+from tributary.warehouse.stream_health import StreamLossError, uncovered_spans
 from tributary.warehouse.stream_health import check_stream as record_stream_checks
 
 RAW = Asset(name=assets.RAW_RECENTCHANGE, group=assets.GROUP)
@@ -110,8 +112,10 @@ def raw_recentchange() -> None:
         settings = get_settings()
         now = datetime.now(UTC)
         window = timedelta(hours=settings.stream_check_window_hours)
-        if not uncovered_batches(settings.pg_conninfo, now - window, now):
-            raise AirflowSkipException("every dropped row is covered by a reconciliation pass")
+        if not uncovered_spans(settings.pg_conninfo, now - window, now):
+            raise AirflowSkipException(
+                "every dropped row and recording gap is covered by a reconciliation pass"
+            )
         # Spark only when there is something a pass could cover: a JVM for a pass, not for
         # every poll, nor for drops whose offsets retention has already deleted.
         from tributary.stream.reconcile import build_session, plan_pass, run_pass

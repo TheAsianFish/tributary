@@ -29,10 +29,11 @@ and is never written. A pass settles both by reading the topic itself:
    row is a loss only if its event is missing. A pass that fails records nothing.
 
 ``start`` is ``earliest`` (everything the topic still holds) or ``uncovered``
-(from the first batch with dropped rows no pass has covered yet, what the
-``raw_recentchange`` DAG runs). Either way a pass can only judge what Kafka
-retains: once retention has deleted a batch's offsets, no pass can cover its
-drops and the check stays red, which is the honest answer.
+(from the first batch with dropped rows, or the first gap in the recorded
+batches, that no pass has covered yet: what the ``raw_recentchange`` DAG runs).
+Either way a pass can only judge what Kafka retains: once retention has deleted
+a batch's offsets, no pass can cover its drops and the check stays red, which is
+the honest answer.
 
 The lake query is not repaired: a batch append beside the streaming lake query
 would be a second writer on the Iceberg table. The per-hour PostgreSQL-against-
@@ -67,7 +68,7 @@ if TYPE_CHECKING:
     from pyspark.sql import DataFrame, SparkSession
 
     from tributary.config import Settings
-    from tributary.warehouse.stream_health import DroppedBatch
+    from tributary.warehouse.stream_health import OffsetSpan
 
 log = structlog.get_logger("tributary.stream.reconcile")
 
@@ -454,7 +455,7 @@ class PassPlan:
     committed: dict[str, int]
     begin: dict[str, int]
     batches: int = 0
-    """Uncovered batches it reads (``start='uncovered'``); 0 for ``earliest``."""
+    """Uncovered batches and recording gaps it reads (``start='uncovered'``); 0 for ``earliest``."""
     unreachable: int = 0
     """Uncovered batches retention has already cut into: no pass can cover them."""
 
@@ -479,7 +480,7 @@ def reachable(
     return True
 
 
-def coverable(batch: DroppedBatch, committed: dict[str, int], topic: str) -> bool:
+def coverable(batch: OffsetSpan, committed: dict[str, int], topic: str) -> bool:
     """Whether a pass bounded by ``committed`` could cover the batch at all: it has end
     offsets (none were recorded before M12, nor for a sink that writes nothing) and
     every partition it read ends at or below the committed offsets (a batch of an
@@ -499,9 +500,9 @@ def plan_pass(
     settings: Settings, start: Start = "earliest", now: datetime | None = None
 ) -> PassPlan | None:
     """The window of a pass, with no Spark: None when ``start='uncovered'`` finds no
-    uncovered batch the broker can still serve (the DAG then starts no JVM). A batch
+    uncovered batch or gap the broker can still serve (the DAG then starts no JVM). A batch
     retention has cut into is left out: reading towards it could never cover it."""
-    from tributary.warehouse.stream_health import uncovered_batches
+    from tributary.warehouse.stream_health import uncovered_spans
 
     committed = committed_offsets(settings.pg_conninfo, settings.topic)
     if not committed:
@@ -513,7 +514,7 @@ def plan_pass(
         return PassPlan(committed, pass_window(committed, earliest, start))
     now = now or datetime.now(UTC)
     window = timedelta(hours=settings.stream_check_window_hours)
-    batches = uncovered_batches(settings.pg_conninfo, now - window, now)
+    batches = uncovered_spans(settings.pg_conninfo, now - window, now)
     topic = settings.topic
     served = [
         b

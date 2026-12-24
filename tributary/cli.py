@@ -114,7 +114,8 @@ def stream_reconcile(
         str,
         typer.Option(
             help="earliest: everything the topic holds; uncovered: from the first batch "
-            "whose dropped rows no pass has covered (nothing to do if there is none)."
+            "whose dropped rows, or first gap in the recorded offsets, no pass has covered "
+            "(nothing to do if there is none)."
         ),
     ] = "earliest",
     dry_run: Annotated[
@@ -279,8 +280,9 @@ def warehouse_check_freshness() -> None:
 def warehouse_check_stream() -> None:
     """The stream_loss checks (results to ops.quality_runs); exit 1 if one fails.
 
-    Rows dropped by the watermark and records rejected by the parser, summed over
-    the batches of the last TRIBUTARY_STREAM_CHECK_WINDOW_HOURS.
+    Rows dropped by the watermark and records rejected by the parser, summed over the
+    batches of the last TRIBUTARY_STREAM_CHECK_WINDOW_HOURS, and gaps between them:
+    batches committed without their counters.
     """
     from tributary.warehouse.stream_health import StreamLossError, check_stream, summary
 
