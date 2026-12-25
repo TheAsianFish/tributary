@@ -77,6 +77,7 @@ from tributary.agent.guard import Guard
 from tributary.agent.linker import DEFAULT_K, Link, LinkerUnavailable
 from tributary.agent.planner import Planner, PlanOutcome
 from tributary.agent.provider import (
+    InvalidOutput,
     ModelRequest,
     ModelResponse,
     Provider,
@@ -403,6 +404,25 @@ class Harness:
         linked = link.tables if link else self.catalogs[q.db_id].relations()
         return prediction, reused, tuple(linked)
 
+    def ask_ahead(
+        self, questions: Sequence[data.BirdQuestion], variants: Sequence[Variant]
+    ) -> None:
+        """Ask every request of a live run once, grouped by system prompt.
+
+        A local model keeps the last prompt it read, and reading a schema costs it minutes
+        where writing a draft costs seconds. Grading goes variant by variant, which drops
+        that prefix each time; the replies asked here wait in the provider's memo, so the
+        requests, their replies and the verdicts are what they would be without it.
+        """
+        asks: list[tuple[str, str, data.BirdQuestion, Variant]] = []
+        for variant in variants:
+            for q in questions:
+                system, _ = self.planner(q.db_id, variant).system_for(q.prompt)
+                asks.append((q.db_id, _sha(system), q, variant))
+        for _, _, q, variant in sorted(asks, key=lambda a: a[:2]):
+            self._asked.setdefault(q.prompt, set()).add(q.id)
+            self.planner(q.db_id, variant).run(q.prompt)
+
     def grade(self, q: data.BirdQuestion, variant: Variant) -> Verdict:
         gold = self.gold(q)
         prediction, reused, linked = self.predict(q, variant)
@@ -461,13 +481,19 @@ class Memo:
         self.inner = inner
         self.name = inner.name
         self.model = inner.model
-        self._replies: dict[str, ModelResponse] = {}
+        self._replies: dict[str, ModelResponse | InvalidOutput] = {}
 
     def complete(self, request: ModelRequest) -> ModelResponse:
         key = request.fingerprint()
         if key not in self._replies:
-            self._replies[key] = self.inner.complete(request)
-        return self._replies[key]
+            try:
+                self._replies[key] = self.inner.complete(request)
+            except InvalidOutput as exc:  # an unusable reply is this request's answer, too
+                self._replies[key] = exc
+        reply = self._replies[key]
+        if isinstance(reply, InvalidOutput):
+            raise reply
+        return reply
 
 
 class Resume:
@@ -565,6 +591,8 @@ def run(
     limit: int | None = None,
 ) -> dict[str, Any]:
     questions = {t: data.select(data.questions(t), subset)[:limit] for t in tracks}
+    if not harness.replay:
+        harness.ask_ahead([q for t in tracks for q in questions[t]], variants)
     report: dict[str, Any] = {"variants": {}}
     for variant in variants:
         per_track: dict[str, Any] = {}

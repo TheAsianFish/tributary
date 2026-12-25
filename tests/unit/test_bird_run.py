@@ -221,6 +221,39 @@ def test_an_identical_request_reaches_the_model_once_and_each_variant_pays_once(
     assert len(harness._gold_results) == 1
 
 
+def test_asking_ahead_groups_by_prompt_and_changes_no_verdict() -> None:
+    from eval.bird.run import Memo
+
+    plain, _, (official, corrected) = _harness_case()
+    ahead, provider, _ = _harness_case()
+    ahead.provider = Memo(provider)
+    variants = [Variant("full"), Variant("full", answer_all=True), Variant("full", hint=True)]
+    provider.replies *= 2
+    ahead.ask_ahead([official, corrected], variants)
+    systems = [r.system for r in provider.requests]
+    assert len(systems) == 2  # one per system prompt; the rest came from the memo
+    assert len(set(systems)) == 2
+
+    # The verdict, its cost and whether it was paid for are those of a run without it.
+    want = [plain.grade(q, Variant("full")) for q in (official, corrected)]
+    assert [ahead.grade(q, Variant("full")) for q in (official, corrected)] == want
+    assert len(provider.requests) == 2
+
+
+def test_an_unusable_reply_is_asked_for_once() -> None:
+    from eval.bird.run import Memo
+    from tests.unit.agent_doubles import ScriptedProvider
+    from tributary.agent.provider import InvalidOutput, ModelRequest
+
+    provider = ScriptedProvider([InvalidOutput("cut off")])
+    memo = Memo(provider)
+    request = ModelRequest(system="s", messages=(), schema={}, schema_name="x", max_tokens=1)
+    for _ in range(2):
+        with pytest.raises(InvalidOutput, match="cut off"):
+            memo.complete(request)
+    assert len(provider.requests) == 1
+
+
 def test_two_repair_settings_of_one_variant_do_not_share_an_outcome() -> None:
     """Their first requests are identical; only what follows a failure differs."""
     harness, provider, (official, _) = _harness_case()
