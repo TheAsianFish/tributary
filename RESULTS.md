@@ -2567,57 +2567,69 @@ comparison against that fresh baseline is reported beside the rule's.
 Chains that end in a statement that executes, within two repairs:
 
 <!-- repair:questions -->
-| Question | Subset | Chains | Run, as recorded |
-|---:|---|---:|---:|
-| 23 | dev50 | 2 | 1 |
-| 46 | holdout50 | 1 | 0 |
-| 62 | dev50 | 1 | 1 |
-| 77 | dev50 | 3 | 3 |
-| 83 | dev50 | 1 | 0 |
-| 168 | holdout50 | 1 | 1 |
-| 198 | dev50 | 2 | 1 |
-| 234 | holdout50 | 1 | 0 |
-| 405 | dev50 | 3 | 3 |
-| 469 | holdout50 | 1 | 1 |
-| 530 | dev50 | 3 | 1 |
-| 584 | holdout50 | 1 | 1 |
-| 637 | dev50 | 1 | 0 |
-| 779 | dev50 | 1 | 0 |
-| 915 | dev50 | 1 | 1 |
-| 1058 | dev50 | 2 | 0 |
-| 1144 | dev50 | 3 | 2 |
-| 1238 | holdout50 | 2 | 1 |
-| 1239 | holdout50 | 1 | 1 |
-| 1255 | holdout50 | 1 | 0 |
-| 1265 | dev50 | 1 | 0 |
-| 1281 | holdout50 | 1 | 1 |
-| 1302 | holdout50 | 3 | 0 |
-| 1404 | dev50 | 4 | 0 |
-| 1479 | holdout50 | 1 | 1 |
-| 1481 | holdout50 | 1 | 0 |
-| 1528 | holdout50 | 2 | 0 |
-| **27** | | **45** | **20** |
+| Question | Subset | Chains | Run, as recorded | Run, `+h` | Run, `+h+o` |
+|---:|---|---:|---:|---:|---:|
+| 23 | dev50 | 2 | 1 | 1 | 1 |
+| 46 | holdout50 | 1 | 0 | 1 (+1) | 1 (+1) |
+| 62 | dev50 | 1 | 1 | 1 | 1 |
+| 77 | dev50 | 3 | 3 | 3 | 3 |
+| 83 | dev50 | 1 | 0 | 0 | 0 |
+| 168 | holdout50 | 1 | 1 | 0 (-1) | 0 (-1) |
+| 198 | dev50 | 2 | 1 | 1 | 1 |
+| 234 | holdout50 | 1 | 0 | 0 | 0 |
+| 405 | dev50 | 3 | 3 | 3 | 1 (-2) |
+| 469 | holdout50 | 1 | 1 | 1 | 1 |
+| 530 | dev50 | 3 | 1 | 3 (+2) | 3 (+2) |
+| 584 | holdout50 | 1 | 1 | 1 | 1 |
+| 637 | dev50 | 1 | 0 | 1 (+1) | 1 (+1) |
+| 779 | dev50 | 1 | 0 | 0 | 1 (+1) |
+| 915 | dev50 | 1 | 1 | 1 | 1 |
+| 1058 | dev50 | 2 | 0 | 0 | 1 (+1) |
+| 1144 | dev50 | 3 | 2 | 2 | 1 (-1) |
+| 1238 | holdout50 | 2 | 1 | 1 | 2 (+1) |
+| 1239 | holdout50 | 1 | 1 | 1 | 1 |
+| 1255 | holdout50 | 1 | 0 | 0 | 1 (+1) |
+| 1265 | dev50 | 1 | 0 | 0 | 0 |
+| 1281 | holdout50 | 1 | 1 | 1 | 1 |
+| 1302 | holdout50 | 3 | 0 | 0 | 3 (+3) |
+| 1404 | dev50 | 4 | 0 | 0 | 0 |
+| 1479 | holdout50 | 1 | 1 | 1 | 1 |
+| 1481 | holdout50 | 1 | 0 | 0 | 0 |
+| 1528 | holdout50 | 2 | 0 | 0 | 0 |
+| **27** | | **45** | **20** | **23** | **27** |
 <!-- /repair:questions -->
 
 <!-- repair:variants -->
-| Variant | Chains | Run, as recorded |
-|---|---:|---:|
-| `full` | 8 | 2 |
-| `bm25-k4` | 3 | 1 |
-| `full+a` | 17 | 7 |
-| `full+v+f+a` | 17 | 10 |
+| Variant | Chains | Run, as recorded | Run, `+h` | Run, `+h+o` |
+|---|---:|---:|---:|---:|
+| `full` | 8 | 2 | 2 | 5 |
+| `bm25-k4` | 3 | 1 | 2 | 2 |
+| `full+a` | 17 | 7 | 9 | 9 |
+| `full+v+f+a` | 17 | 10 | 10 | 11 |
 <!-- /repair:variants -->
 
 ### The settings, under the rule
 
 <!-- repair:rule -->
-Not run yet.
+| Setting | Questions improved | Worsened | Sign test, p | The rule says | Chains rescued / broken | Rescued answers, official: right / wrong | Corrected: right / wrong | First repairs told more | Input tokens added, mean / max |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| `+h` | 3 | 1 | 0.6250 | **too few to tell** | 4 / 1 | 0 / 3 | 1 / 1 | 16 of 45 | 15 / 24 |
+| `+h+o` | 8 | 3 | 0.2266 | **inconclusive** | 12 / 5 | 2 / 7 | 9 / 1 | 43 of 45 | 25 / 70 |
 <!-- /repair:rule -->
 
 ### Execution accuracy
 
 <!-- repair:accuracy -->
-Not run yet.
+| Variant | Track | n | No repairs | As recorded | `+h`: EX, +gained -lost (p) | `+h+o`: EX, +gained -lost (p) |
+|---|---|---:|---:|---:|---:|---:|
+| `full` | official | 100 | 37 | 38 | 38, +0 -0 (1.00) | 39, +1 -0 (1.00) |
+| `full` | corrected | 91 | 34 | 37 | 37, +0 -0 (1.00) | 41, +4 -0 (0.12) |
+| `bm25-k4` | official | 50 | 21 | 21 | 21, +0 -0 (1.00) | 21, +0 -0 (1.00) |
+| `bm25-k4` | corrected | 45 | 16 | 17 | 17, +0 -0 (1.00) | 18, +1 -0 (1.00) |
+| `full+a` | official | 100 | 40 | 41 | 41, +0 -0 (1.00) | 41, +0 -0 (1.00) |
+| `full+a` | corrected | 91 | 40 | 41 | 41, +0 -0 (1.00) | 42, +1 -0 (1.00) |
+| `full+v+f+a` | official | 100 | 48 | 50 | 50, +0 -0 (1.00) | 51, +1 -0 (1.00) |
+| `full+v+f+a` | corrected | 91 | 51 | 53 | 54, +1 -0 (1.00) | 57, +4 -0 (0.12) |
 <!-- /repair:accuracy -->
 
 ## To measure
