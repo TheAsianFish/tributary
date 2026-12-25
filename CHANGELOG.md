@@ -9,6 +9,12 @@ All notable changes to this project are recorded here. The format follows
 
 ### Added
 
+- **Two repair settings, off by default (M16).** `TRIBUTARY_AGENT_REPAIR_HINT`
+  adds PostgreSQL's hint to the message that asks for a repair, and
+  `TRIBUTARY_AGENT_REPAIR_OWNERS` the tables that have a column of the missing
+  name. On 45 recorded failures the pair improved 8 questions and worsened 3,
+  which the rule fixed beforehand calls inconclusive. `ExecutionError` gains
+  `hint`.
 - **A showcase on GitHub Pages (M15).** `site/` replays the recorded crash runs
   write by write and shows the agent's 40 answers by whether two prompts
   agreed. It is static and runs on committed recordings; `make site-check`
