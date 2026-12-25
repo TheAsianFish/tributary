@@ -7,34 +7,6 @@ All notable changes to this project are recorded here. The format follows
 
 ## [Unreleased]
 
-### Added
-
-- **Two repair settings, off by default (M16).** `TRIBUTARY_AGENT_REPAIR_HINT`
-  adds PostgreSQL's hint to the message that asks for a repair, and
-  `TRIBUTARY_AGENT_REPAIR_OWNERS` the tables that have a column of the missing
-  name. On 45 recorded failures the pair improved 8 questions and worsened 3,
-  which the rule fixed beforehand calls inconclusive. `ExecutionError` gains
-  `hint`.
-- **A showcase on GitHub Pages (M15).** `site/` replays the recorded crash runs
-  write by write and shows the agent's 40 answers by whether two prompts
-  agreed. It is static and runs on committed recordings; `make site-check`
-  tests it and `pages.yml` deploys it.
-- **`make bench-crash` (M14).** Kills the stream job at each point between its
-  own writes, restarts it on the same checkpoint, and records a trace of every
-  write, the kill and the replay. All six kills recovered every event, with the
-  replay absorbing exactly the rows predicted beforehand.
-- `PostgresSink` and `start_warehouse_query` take an optional `on_step` hook,
-  called between the sink's writes.
-
-### Fixed
-
-- **A batch committed without its loss counters was invisible.** The counters
-  are written after Spark's commit, so a job that died in between, or a failed
-  counter write, hid any late event the batch dropped: `stream_loss` stayed
-  green and no pass was planned. A gap in the recorded offsets now fails the
-  check and is reconciled like dropped rows. `stream_loss` details gain
-  `recording_gaps`, `recording_gap_records` and `covered_recording_gaps`.
-
 ## [0.1.0] - 2026-11-14
 
 The first release: the pipeline, the warehouse and lake, the guarded agent, its
@@ -44,8 +16,9 @@ command stay `tributary`.
 
 A release candidate was cut on 2026-11-11 and never tagged. The work since
 (the guard's differential oracle, the held-out benchmark sample, the
-future-skew bound, topic reconciliation and the second pass) is part of this
-release; "Changed" and "Fixed" below are against that candidate.
+future-skew bound, topic reconciliation, the second pass, the crash points
+between the job's own writes, the showcase and the repair settings) is part of
+this release; "Changed" and "Fixed" below are against that candidate.
 
 ### Added
 
@@ -142,6 +115,23 @@ release; "Changed" and "Fixed" below are against that candidate.
   against 3 / 15 when they differ, p = 2.7e-5. `make record` stores the
   warehouse executions too and names a report by its planner features.
 
+- **Two repair settings, off by default (M16).** `TRIBUTARY_AGENT_REPAIR_HINT`
+  adds PostgreSQL's hint to the message that asks for a repair, and
+  `TRIBUTARY_AGENT_REPAIR_OWNERS` the tables that have a column of the missing
+  name. On 45 recorded failures the pair improved 8 questions and worsened 3,
+  which the rule fixed beforehand calls inconclusive. `ExecutionError` gains
+  `hint`.
+- **A showcase on GitHub Pages (M15).** `site/` replays the recorded crash runs
+  write by write and shows the agent's 40 answers by whether two prompts
+  agreed. It is static and runs on committed recordings; `make site-check`
+  tests it and `pages.yml` deploys it.
+- **`make bench-crash` (M14).** Kills the stream job at each point between its
+  own writes, restarts it on the same checkpoint, and records a trace of every
+  write, the kill and the replay. All six kills recovered every event, with the
+  replay absorbing exactly the rows predicted beforehand.
+- `PostgresSink` and `start_warehouse_query` take an optional `on_step` hook,
+  called between the sink's writes.
+
 ### Changed
 
 - **The future-skew bound is half the watermark delay (300 s), not a day.**
@@ -190,6 +180,13 @@ release; "Changed" and "Fixed" below are against that candidate.
   wall-clock events that was up to 2.8 h ahead of the clock, and the next
   benchmark run lost every event (the M5 incident). They now time events
   behind the clock.
+
+- **A batch committed without its loss counters was invisible.** The counters
+  are written after Spark's commit, so a job that died in between, or a failed
+  counter write, hid any late event the batch dropped: `stream_loss` stayed
+  green and no pass was planned. A gap in the recorded offsets now fails the
+  check and is reconciled like dropped rows. `stream_loss` details gain
+  `recording_gaps`, `recording_gap_records` and `covered_recording_gaps`.
 
 ### Security
 
