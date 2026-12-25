@@ -351,6 +351,23 @@
    }
   }
  },
+ "resent": {
+  "": {
+   "resent": 20,
+   "resent_and_failed": 20,
+   "rescued_from_resent": 0
+  },
+  "+h": {
+   "resent": 20,
+   "resent_and_failed": 19,
+   "rescued_from_resent": 2
+  },
+  "+h+o": {
+   "resent": 13,
+   "resent_and_failed": 12,
+   "rescued_from_resent": 9
+  }
+ },
  "chosen": "",
  "accuracy": [
   {
@@ -544,6 +561,50 @@
    "gained": 4,
    "lost": 0,
    "p": 0.125
+  }
+ ],
+ "accuracy_by_question": [
+  {
+   "arm": "+h",
+   "track": "official",
+   "gained": [],
+   "lost": [],
+   "p": 1.0
+  },
+  {
+   "arm": "+h",
+   "track": "corrected",
+   "gained": [
+    637
+   ],
+   "lost": [],
+   "p": 1.0
+  },
+  {
+   "arm": "+h+o",
+   "track": "official",
+   "gained": [
+    779,
+    1238
+   ],
+   "lost": [],
+   "p": 0.5
+  },
+  {
+   "arm": "+h+o",
+   "track": "corrected",
+   "gained": [
+    530,
+    637,
+    779,
+    1058,
+    1144,
+    1238,
+    1255,
+    1302
+   ],
+   "lost": [],
+   "p": 0.007812
   }
  ]
 }

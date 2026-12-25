@@ -4,13 +4,26 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
+from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
 from eval.bird import repair
+from eval.bird.data import TRACKS
 from eval.bird.load import load_catalogs
-from eval.bird.repair import Chain, analyse, changed, choose, verdict
+from eval.bird.repair import (
+    Chain,
+    accuracy_by_question,
+    analyse,
+    changed,
+    choose,
+    resends,
+    verdict,
+)
+from eval.bird.run import Prediction
 from tributary.agent.execute import ExecutionError
+from tributary.agent.planner import Attempt, PlanOutcome, SQLDraft
 from tributary.agent.repair import missing_column, owners
 
 
@@ -85,6 +98,48 @@ def test_rescued_chains_are_split_by_whether_the_answer_is_right() -> None:
         "mean_added": 20.0,
         "max_added": 30,
     }
+
+
+def test_a_repair_that_resends_the_failed_statement_is_counted_apart_from_its_outcome() -> None:
+    chains = [chain(1, "", False, resent=True), chain(2, "", True, resent=True)]
+    chains += [chain(1, "+h", True), chain(2, "+h", True)]
+    resent = analyse(chains, ("+h",))["resent"]
+    assert resent == {
+        "": {"resent": 2, "resent_and_failed": 1, "rescued_from_resent": 0},
+        "+h": {"resent": 0, "resent_and_failed": 0, "rescued_from_resent": 1},
+    }
+
+
+@pytest.mark.parametrize(
+    ("statements", "same"),
+    [
+        (["SELECT a\n FROM t", "SELECT a FROM t"], True),
+        (["SELECT a FROM t", "SELECT b FROM t", "SELECT a FROM t"], False),
+        (["SELECT a FROM t"], False),
+        ([None, None], False),
+    ],
+)
+def test_only_the_first_repair_can_resend(statements: list[str | None], same: bool) -> None:
+    attempts = [
+        Attempt(None if sql is None else SQLDraft(sql=sql), None, "error") for sql in statements
+    ]
+    outcome = SimpleNamespace(attempts=attempts)
+    assert resends(Prediction(cast(PlanOutcome, outcome), None, False)) is same
+
+
+def test_accuracy_by_question_nets_the_variants_of_one_question() -> None:
+    def report(**right: list[bool]) -> dict[str, object]:
+        verdicts = {
+            name: [{"id": i, "correct": ok} for i, ok in enumerate(oks)]
+            for name, oks in right.items()
+        }
+        return {"variants": {n: {t: {"verdicts": v} for t in TRACKS} for n, v in verdicts.items()}}
+
+    # Question 0 gains under two variants, 1 swaps, 2 loses; "bm25" was not run with the arm.
+    base = report(full=[False, True, True], core=[False, False, True], bm25=[True, True, True])
+    arm = report(**{"full+h": [True, False, False], "core+h": [True, True, True]})
+    row = accuracy_by_question([(base, arm)], ("+h",))[0]
+    assert (row["gained"], row["lost"], row["p"]) == ([0], [2], 1.0)
 
 
 def test_the_committed_owners_follow_from_the_committed_catalogs() -> None:

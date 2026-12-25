@@ -127,11 +127,21 @@ class Chain:
     # What the verdict is on each track that asks this prompt (False when it does not run).
     correct: tuple[tuple[str, bool], ...]
     repair_input_tokens: tuple[int, ...]
+    # The first repair sent back the statement that had just failed, word for word.
+    resent: bool = False
 
 
 def is_chain(prediction: Prediction) -> bool:
     first = prediction.outcome.attempts[0]
     return first.failure is not None and first.failure.sqlstate == UNDEFINED_COLUMN
+
+
+def resends(prediction: Prediction) -> bool:
+    """Whether the first repair is the failed first draft again, whitespace aside."""
+    sqls = [
+        " ".join(a.draft.sql.split()) if a.draft else "" for a in prediction.outcome.attempts[:2]
+    ]
+    return len(sqls) == 2 and sqls[0] != "" and sqls[0] == sqls[1]
 
 
 def replay_harness(subset: str) -> Harness:
@@ -172,6 +182,7 @@ def read_chains(harness: Harness, subset: str, arms: Sequence[str]) -> list[Chai
                         attempts=len(attempts),
                         correct=tuple(sorted(correct.items(), reverse=True)),
                         repair_input_tokens=tuple(a.usage.input_tokens for a in attempts[1:]),
+                        resent=resends(prediction),
                     )
                 )
     return chains
@@ -238,6 +249,18 @@ def _first_repair_tokens(chains: Sequence[Chain], arm: str) -> dict[str, Any]:
     }
 
 
+def _resent(chains: Sequence[Chain], arm: str) -> dict[str, int]:
+    """First repairs that repeat the failed statement, how many of those chains then fail,
+    and how many chains that repeated and failed as recorded run in this arm."""
+    mine = [c for c in chains if c.arm == arm]
+    stuck = {(c.variant, c.prompt) for c in chains if c.arm == "" and c.resent and not c.runs}
+    return {
+        "resent": sum(c.resent for c in mine),
+        "resent_and_failed": sum(c.resent and not c.runs for c in mine),
+        "rescued_from_resent": sum(c.runs and (c.variant, c.prompt) in stuck for c in mine),
+    }
+
+
 def analyse(chains: Sequence[Chain], arms: Sequence[str]) -> dict[str, Any]:
     """Everything the tables say about the chains (Any: JSON)."""
     by_question: dict[str, Any] = {}
@@ -280,6 +303,7 @@ def analyse(chains: Sequence[Chain], arms: Sequence[str]) -> dict[str, Any]:
         "by_question": by_question,
         "by_variant": by_variant,
         "arms": results,
+        "resent": {arm: _resent(chains, arm) for arm in counts},
         "chosen": choose(changes) if arms else None,
     }
 
@@ -324,6 +348,40 @@ def accuracy_rows(
                         "p": round(p.p, 6),
                     }
                 )
+    return rows
+
+
+def accuracy_by_question(
+    reports: Sequence[tuple[dict[str, Any], dict[str, Any]]], arms: Sequence[str]
+) -> list[dict[str, Any]]:
+    """Accuracy with the question as the unit, over all variants (Any: JSON).
+
+    Post hoc: the committed rule reads whether repairs run and gives accuracy no vote.
+    A question gains when more of the variants that ran it are right than as recorded.
+    """
+    rows = []
+    for arm in arms:
+        for track in data.TRACKS:
+            net: Counter[int] = Counter()
+            for base, repair in reports:
+                for name, tracks in base["variants"].items():
+                    if name + arm not in repair["variants"]:
+                        continue
+                    for v in tracks[track]["verdicts"]:
+                        net[v["id"]] -= v["correct"]
+                    for v in repair["variants"][name + arm][track]["verdicts"]:
+                        net[v["id"]] += v["correct"]
+            gained = sorted(q for q, n in net.items() if n > 0)
+            lost = sorted(q for q, n in net.items() if n < 0)
+            rows.append(
+                {
+                    "arm": arm,
+                    "track": track,
+                    "gained": gained,
+                    "lost": lost,
+                    "p": round(mcnemar_exact(len(gained), len(lost)), 6),
+                }
+            )
     return rows
 
 
@@ -530,6 +588,34 @@ def accuracy_table(rows: Sequence[Mapping[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def resent_table(a: Mapping[str, Any]) -> str:
+    lines = [
+        "| Repairs | Chains | First repair is the failed statement again | Of those, never run "
+        "| Chains stuck that way as recorded that now run |",
+        "|---|---:|---:|---:|---:|",
+    ]
+    for arm, r in a["resent"].items():
+        rescued = r["rescued_from_resent"] if arm else "-"
+        lines.append(
+            f"| {_arm(arm)} | {a['chains']} | {r['resent']} | {r['resent_and_failed']} | "
+            f"{rescued} |"
+        )
+    return "\n".join(lines)
+
+
+def by_question_table(rows: Sequence[Mapping[str, Any]]) -> str:
+    lines = [
+        "| Setting | Track | Questions gained | Lost | Sign test, p (exploratory) |",
+        "|---|---|---:|---:|---:|",
+    ]
+    for r in rows:
+        lines.append(
+            f"| `{r['arm']}` | {r['track']} | {len(r['gained'])} | {len(r['lost'])} | "
+            f"{r['p']:.4f} |"
+        )
+    return "\n".join(lines)
+
+
 PENDING = "Not run yet."
 
 
@@ -543,12 +629,15 @@ def build() -> tuple[dict[str, Any], dict[str, str]]:
         chains = [c for found in pool.map(partial(_replay, ("", *arms)), VARIANTS) for c in found]
     document = analyse(chains, arms)
     document["accuracy"] = accuracy_rows(reports, arms) if arms else []
+    document["accuracy_by_question"] = accuracy_by_question(reports, arms)
     tables = {
         "hints": hints_table(json.loads(HINTS.read_text("utf-8"))),
         "questions": questions_table(document),
         "variants": variants_table(document),
         "rule": rule_table(document) if arms else PENDING,
         "accuracy": accuracy_table(document["accuracy"]) if arms else PENDING,
+        "resent": resent_table(document),
+        "by-question": by_question_table(document["accuracy_by_question"]) if arms else PENDING,
     }
     return document, tables
 
