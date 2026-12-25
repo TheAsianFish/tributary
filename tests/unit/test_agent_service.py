@@ -124,6 +124,27 @@ def test_build_agent_passes_the_result_byte_cap(monkeypatch: pytest.MonkeyPatch)
     assert agent.executor.max_result_bytes == 4096
 
 
+@pytest.mark.parametrize(
+    ("hint", "owners"), [(False, False), (True, False), (False, True), (True, True)]
+)
+def test_the_repair_settings_reach_the_model(
+    monkeypatch: pytest.MonkeyPatch, hint: bool, owners: bool
+) -> None:
+    monkeypatch.setenv("TRIBUTARY_AGENT_REPAIR_HINT", str(hint).lower())
+    monkeypatch.setenv("TRIBUTARY_AGENT_REPAIR_OWNERS", str(owners).lower())
+    limits = build_agent(Settings(_env_file=None), provider=ScriptedProvider([])).limits
+    suggestion = 'Perhaps you meant to reference the column "d.wiki_name".'
+    error = ExecutionError("database", "column f.wiki does not exist", "42703", suggestion)
+    executor = FakeExecutor(errors={GOOD_RAN: error})
+    provider = ScriptedProvider([draft(GOOD), draft("SELECT wiki FROM marts.fct_edits")])
+
+    make_agent(provider, executor, limits=limits).ask("How many edits?")
+
+    repair = provider.requests[1].messages[-1].content
+    assert (suggestion in repair) is hint
+    assert ("marts.fct_edits.wiki" in repair) is owners
+
+
 def test_freshness_covers_every_table() -> None:
     sources = FakeProvenance()
     tables = make_agent(sources=sources).freshness()
