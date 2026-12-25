@@ -15,7 +15,9 @@ the question names, found in the value index (:mod:`tributary.agent.values`);
 ``+f`` three worked examples from the questions outside the evaluated subset
 (:mod:`eval.bird.examples`); ``+a`` the rule that every question is
 answerable; ``+n3`` a vote over three draws by result
-(:mod:`tributary.agent.vote`). E.g. ``full+v+f+a+n3``. Its no-repair twin
+(:mod:`tributary.agent.vote`). Two more change only what a repair is told (M16,
+:mod:`tributary.agent.repair`): ``+h`` PostgreSQL's hint, ``+o`` the tables that own
+the missing column. E.g. ``full+v+f+a+n3``. Its no-repair twin
 (``-r0``) is read off the same run: the first model call of a question is the
 same request whether or not repairs follow, so the first attempt's outcome
 *is* the zero-repair result, at the first call's cost. One run gives both
@@ -75,6 +77,7 @@ from tributary.agent.guard import Guard
 from tributary.agent.linker import DEFAULT_K, Link, LinkerUnavailable
 from tributary.agent.planner import Planner, PlanOutcome
 from tributary.agent.provider import (
+    InvalidOutput,
     ModelRequest,
     ModelResponse,
     Provider,
@@ -102,8 +105,9 @@ ESTIMATE_MODELS = ("claude-haiku-5-5", "claude-opus-5-5")
 
 
 VARIANT_HELP = (
-    "<linker>[+v][+f[K]][+a][+nN]: linker full, bm25-k<K> or core[-k<K>]; +v value hints, "
-    "+f K few-shot examples (3), +a the answer-every-question rule, +nN vote over N draws"
+    "<linker>[+v][+f[K]][+a][+h][+o][+nN]: linker full, bm25-k<K> or core[-k<K>]; +v value hints, "
+    "+f K few-shot examples (3), +a the answer-every-question rule, +h PostgreSQL's hint in the "
+    "repair message, +o the tables that own a missing column, +nN vote over N draws"
 )
 DEFAULT_EXAMPLES = 3
 # The baseline and the default variant M7 chose (RESULTS.md, "Agent quality").
@@ -114,7 +118,7 @@ DEFAULT_LIVE_VARIANTS = "full,full+v+f+a"
 class Variant:
     """One cell of the ablation grid: a linker and the features layered on the baseline.
 
-    Written ``<linker>[+v][+f[K]][+a][+nN]``, e.g. ``full+v+f+a+n3``. The flags
+    Written ``<linker>[+v][+f[K]][+a][+h][+o][+nN]``, e.g. ``full+v+f+a+n3``. The flags
     always print in that order, so a variant has exactly one name.
     """
 
@@ -124,6 +128,8 @@ class Variant:
     examples: int = 0  # +f: worked examples from the held-out pool, by similarity
     answer_all: bool = False  # +a: BIRD_RULES_ANSWER, no "unanswerable" exit
     votes: int = 1  # +nN: self-consistency over N draws, by result
+    hint: bool = False  # +h: PostgreSQL's hint in the repair message
+    owners: bool = False  # +o: the catalog's tables that own the missing column, too
 
     @property
     def base(self) -> str:
@@ -138,6 +144,10 @@ class Variant:
             flags.append("f" if self.examples == DEFAULT_EXAMPLES else f"f{self.examples}")
         if self.answer_all:
             flags.append("a")
+        if self.hint:
+            flags.append("h")
+        if self.owners:
+            flags.append("o")
         if self.votes > 1:
             flags.append(f"n{self.votes}")
         return "+".join([self.base, *flags])
@@ -152,20 +162,24 @@ class Variant:
             raise ValueError(f"unknown variant {text!r}: full takes no k")
         if k and (not k.isdigit() or int(k) < 1):
             raise ValueError(f"unknown variant {text!r}: k must be a positive number")
-        values = answer_all = False
+        values = answer_all = hint = owners = False
         examples, votes = 0, 1
         seen: set[str] = set()
         for flag in flags:
             kind, number = flag[:1], flag[1:]
-            if kind in seen or kind not in ("v", "f", "a", "n") or not flag:
+            if kind in seen or kind not in ("v", "f", "a", "h", "o", "n") or not flag:
                 raise ValueError(f"unknown or repeated flag {flag!r} in {text!r}: {VARIANT_HELP}")
             seen.add(kind)
-            if number and (not number.isdigit() or int(number) < 1 or kind in ("v", "a")):
+            if number and (not number.isdigit() or int(number) < 1 or kind in ("v", "a", "h", "o")):
                 raise ValueError(f"bad flag {flag!r} in {text!r}: {VARIANT_HELP}")
             if kind == "v":
                 values = True
             elif kind == "a":
                 answer_all = True
+            elif kind == "h":
+                hint = True
+            elif kind == "o":
+                owners = True
             elif kind == "f":
                 examples = int(number) if number else DEFAULT_EXAMPLES
             else:
@@ -173,7 +187,7 @@ class Variant:
                     raise ValueError(f"bad flag {flag!r} in {text!r}: a vote needs n2 or more")
                 votes = int(number)
         k_value = int(k) if k else (DEFAULT_K if linker == "bm25" else None)
-        return cls(linker, k_value, values, examples, answer_all, votes)
+        return cls(linker, k_value, values, examples, answer_all, votes, hint, owners)
 
     def linker_fn(self, values: ValueIndex | None = None) -> Callable[[str, Catalog], Link] | None:
         """``None`` for ``full``: the whole catalog, one prompt prefix per database.
@@ -340,6 +354,8 @@ class Harness:
                     self._value_index(db_id) if variant.linker == "core" else None
                 ),
                 context=self.context(db_id, variant),
+                repair_hint=variant.hint,
+                repair_owners=variant.owners,
             )
             self._planners[key] = (
                 VotingPlanner(planner, variant.votes) if variant.votes > 1 else planner
@@ -364,14 +380,16 @@ class Harness:
         Keyed by the system prompt and the question, not by variant or track: on a
         database with at most k tables bm25 shows exactly what full shows, and a
         second, identical request could get a different reply than the first while
-        the recording keeps only one. Returns the prediction, whether this variant
-        has already counted its cost, and the tables the variant linked.
+        the recording keeps only one. The repair settings are part of the key because
+        they change what follows an identical first request. Returns the prediction,
+        whether this variant has already counted its cost, and the tables it linked.
         """
         planner = self.planner(q.db_id, variant)
         self._asked.setdefault(q.prompt, set()).add(q.id)
         system, link = planner.system_for(q.prompt)
         user = planner.user_message(q.prompt)
-        key = (q.db_id, _sha(system), _sha(user), q.prompt, str(variant.votes))
+        repairs = f"hint={variant.hint},owners={variant.owners}"
+        key = (q.db_id, _sha(system), _sha(user), q.prompt, str(variant.votes), repairs)
         prediction = self._memo.get(key)
         if prediction is None:
             outcome = planner.run(q.prompt)
@@ -385,6 +403,25 @@ class Harness:
         prediction.paid_by.add(variant.name)
         linked = link.tables if link else self.catalogs[q.db_id].relations()
         return prediction, reused, tuple(linked)
+
+    def ask_ahead(
+        self, questions: Sequence[data.BirdQuestion], variants: Sequence[Variant]
+    ) -> None:
+        """Ask every request of a live run once, grouped by system prompt.
+
+        A local model keeps the last prompt it read, and reading a schema costs it minutes
+        where writing a draft costs seconds. Grading goes variant by variant, which drops
+        that prefix each time; the replies asked here wait in the provider's memo, so the
+        requests, their replies and the verdicts are what they would be without it.
+        """
+        asks: list[tuple[str, str, data.BirdQuestion, Variant]] = []
+        for variant in variants:
+            for q in questions:
+                system, _ = self.planner(q.db_id, variant).system_for(q.prompt)
+                asks.append((q.db_id, _sha(system), q, variant))
+        for _, _, q, variant in sorted(asks, key=lambda a: a[:2]):
+            self._asked.setdefault(q.prompt, set()).add(q.id)
+            self.planner(q.db_id, variant).run(q.prompt)
 
     def grade(self, q: data.BirdQuestion, variant: Variant) -> Verdict:
         gold = self.gold(q)
@@ -444,13 +481,19 @@ class Memo:
         self.inner = inner
         self.name = inner.name
         self.model = inner.model
-        self._replies: dict[str, ModelResponse] = {}
+        self._replies: dict[str, ModelResponse | InvalidOutput] = {}
 
     def complete(self, request: ModelRequest) -> ModelResponse:
         key = request.fingerprint()
         if key not in self._replies:
-            self._replies[key] = self.inner.complete(request)
-        return self._replies[key]
+            try:
+                self._replies[key] = self.inner.complete(request)
+            except InvalidOutput as exc:  # an unusable reply is this request's answer, too
+                self._replies[key] = exc
+        reply = self._replies[key]
+        if isinstance(reply, InvalidOutput):
+            raise reply
+        return reply
 
 
 class Resume:
@@ -548,6 +591,8 @@ def run(
     limit: int | None = None,
 ) -> dict[str, Any]:
     questions = {t: data.select(data.questions(t), subset)[:limit] for t in tracks}
+    if not harness.replay:
+        harness.ask_ahead([q for t in tracks for q in questions[t]], variants)
     report: dict[str, Any] = {"variants": {}}
     for variant in variants:
         per_track: dict[str, Any] = {}
@@ -643,9 +688,13 @@ def compare(replayed: dict[str, Any], recorded: dict[str, Any]) -> list[str]:
     return problems
 
 
-def report_path(provider: str, model: str, subset: str) -> Path:
+def report_path(provider: str, model: str, subset: str, *, repair: bool = False) -> Path:
+    """Where a live run's report goes; ``repair`` runs (M16) have a file of their own.
+
+    A run with ``+h`` or ``+o`` must not replace the report the earlier tables render from.
+    """
     safe = model.replace("/", "-").replace(":", "-")
-    return RESULTS / f"bird-{subset}-{provider}-{safe}.json"
+    return RESULTS / f"bird-{subset}{'-repair' if repair else ''}-{provider}-{safe}.json"
 
 
 def main(argv: Sequence[str] | None = None) -> int:
@@ -799,7 +848,9 @@ def main(argv: Sequence[str] | None = None) -> int:
     out = args.out or (
         RESULTS / f"bird-replay-{args.subset}.json"
         if replay
-        else report_path(args.provider, model, args.subset)
+        else report_path(
+            args.provider, model, args.subset, repair=any(v.hint or v.owners for v in variants)
+        )
     )
     out.write_text(json.dumps(report, indent=2, sort_keys=True, ensure_ascii=False) + "\n")
     print(render(report))

@@ -133,6 +133,8 @@ def to_record(database: str, query: str, outcome: QueryResult | ExecutionError) 
             "kind": outcome.kind,
             "message": outcome.message,
             "sqlstate": outcome.sqlstate,
+            # Only when PostgreSQL sent one: recordings made before M16 have no such field.
+            **({"hint": outcome.hint} if outcome.hint else {}),
         }
         return record
     record["result"] = {
@@ -149,7 +151,7 @@ def from_record(record: dict[str, Any]) -> QueryResult:
     """The recorded outcome: its result, or the recorded error raised again."""
     if "error" in record:
         e = record["error"]
-        raise ExecutionError(e["kind"], e["message"], e.get("sqlstate"))
+        raise ExecutionError(e["kind"], e["message"], e.get("sqlstate"), e.get("hint"))
     r = record["result"]
     return QueryResult(
         columns=tuple(r["columns"]),

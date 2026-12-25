@@ -80,6 +80,14 @@ def executor(agent_settings: Settings) -> PostgresExecutor:
 # -- the role and the executor's limits, with the guard deliberately bypassed ---------------
 
 
+def test_an_unknown_column_keeps_postgresql_s_hint(executor: PostgresExecutor) -> None:
+    with pytest.raises(ExecutionError) as caught:
+        executor.run("SELECT f.wikis FROM marts.fct_edits AS f")
+    assert caught.value.sqlstate == "42703"
+    assert caught.value.hint == 'Perhaps you meant to reference the column "f.wiki".'
+    assert "hint" not in caught.value.feedback().lower()
+
+
 def test_reads_marts_and_caps_rows(executor: PostgresExecutor) -> None:
     result = executor.run("SELECT wiki FROM marts.dim_wiki ORDER BY wiki")
     assert result.columns == ("wiki",)

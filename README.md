@@ -26,7 +26,7 @@ every claim about it is a command that re-runs the measurement.
 
 ![Demo: the running Compose stack, the 50,000 sample events in PostgreSQL once each, guarded queries through tributary sql (a DELETE and a disguised pg_terminate_backend both blocked), and a question answered by tributary ask with its SQL and provenance](docs/demo.gif)
 
-**Status: release 0.1.0, and the first fifteen milestones in
+**Status: release 0.1.0, and all sixteen milestones in
 [PLAN.md](PLAN.md) done.** What was measured, in seven lines (the
 [full table](#results) is below, and [RESULTS.md](RESULTS.md) has each
 number's command and raw output; every model call ran on a local model, $0):
@@ -616,7 +616,7 @@ Known limits, stated rather than hidden:
 | Agent safety | AST policy, then a restricted role with per-query limits | Prompt instructions; a regex deny-list; the database role alone | Regexes miss CTEs, comments and quoting; the role alone lets 39 of the 131 attacks run (measured). Two layers that fail differently, each tested on its own. |
 | The agent's role | `tributary_agent`: marts and `ops` only | Reusing `tributary_reader` | The reader serves Trino and can read `raw`, where editor names are; the agent never needs it, so the database refuses it without the guard. |
 | Answer text | Composed from the rows; the model's one-line explanation is written before it sees them | A second model call that summarises the rows | A summary can misquote a number; this cannot, and it costs no extra call. |
-| Repair loop | Feed the guard's reasons or PostgreSQL's error back, at most two repairs | One shot; unbounded retries | Most failed drafts fail on a column PostgreSQL names in its error (all six repairs in the 7B run); a bound keeps the worst case at three calls. |
+| Repair loop | Feed the guard's reasons or PostgreSQL's error back, at most two repairs | One shot; unbounded retries | Most failed drafts fail on a column PostgreSQL names in its error (all six repairs in the 7B run); a bound keeps the worst case at three calls. Two settings tell a repair more: PostgreSQL's hint, and the tables that own the missing column. They are off, because under a rule fixed first neither made enough repairs run (M16). |
 | Test provider | Replay real recorded responses, keyed by a fingerprint of the full request | Hand-written mock replies | A mock tests the code against what its author expects the model to say; a recording tests it against what a model said, and goes stale loudly when the prompt changes. |
 | Offline model | Ollama with `qwen2.5-coder` | Bundling a model; no offline path | Free, local, the same JSON-schema output as the API path, and a second column for the results. |
 | Benchmark grading | BIRD's `calculate_ex` rule exactly (set of rows, values compared with their types), cross-checked with the official function | A normalised comparison (numbers as floats, rounding) | Comparable with every published BIRD number; the type-blind count is reported beside it, so the cost of the rule is visible instead of silently changed. |
@@ -671,6 +671,7 @@ runs are listed there under "To measure", with their estimated cost.
 | BIRD dev50, `qwen2.5-coder:7b` on CPU ($0) | 21 / 50 (42%, 95% CI 29–56%) with full schema and with bm25 alike, on different questions; 11 of 50 refused as unanswerable although the schema answers them |
 | BIRD dev50, M7 planner features (`make eval`, `qwen2.5-coder:7b`, $0) | Dropping the "unanswerable" exit: 21 → 25 / 50 (refusals 11 → 0, but only 4 of the 11 become right). Adding value hints and three worked examples: 26 / 50 official and 18 → 26 / 45 corrected, challenging questions 2 → 4 of 10 official and 1 → 7 of 9 corrected, for 13% more input tokens; neither pairing against the baseline is significant at n = 50 (McNemar p = 0.23 and 0.10) |
 | Failure taxonomy (30 baseline failures, hand-labelled) | 11 refusals, 5 queries that never ran, 3 questionable gold labels; the rest are wrong literals, misread evidence, joins and shape |
+| Repairs told which column exists (`make eval`, 45 failed drafts on 27 BIRD questions, `qwen2.5-coder:7b`, $0) | PostgreSQL's hint plus the owning tables: 20 → 27 of 45 end in a query that runs; 8 questions improved, 3 worsened (p = 0.23), so the rule fixed beforehand leaves it off. Official accuracy moves by at most one question in 100. In 20 of the 45 the model's first repair was the failed query again |
 | BIRD holdout50, the M7 default on 50 fresh questions (`make eval`, `qwen2.5-coder:7b`, $0) | Under a rule written before the run, `full+v+f+a` stays the default: 24 / 50 official and 27 / 46 corrected, against 16 and 19 for `full+a` and 17 and 19 for `full`. The answer-every-question rule alone did not replicate (+3 −4 against `full`): it fixes refusals but changes answers the baseline had right. Pooled with dev50 (n = 100), `full+v+f+a` against `full` is +18 −6, p = 0.023 |
 | Beside BIRD's own published baselines (Mini-Dev, PostgreSQL, all 500 questions; not re-run here) | gpt-4-turbo 36.0% and llama3-8b 18.4%, each one zero-shot call. Here, on 100 stratified questions: 37 / 100 with one call and the full schema, 50 / 100 with repairs, value hints and examples (95% CI 40–60%); on the 50 held-out questions alone the interval (35–62%) still contains GPT-4's figure, so this is level with it, not ahead. Both are far behind today's models: BIRD's current table, on its 2026 revision of the questions (not run here), has GPT-6.1 Sol at 89.0% and Claude Opus 5.5 at 87.0% |
 | Replay of the BIRD runs (what CI tests) | dev50's 380 verdicts of four variants in 9 s and holdout50's 288 of three in 9 s (mostly loading the value index), no model and no database |
@@ -689,7 +690,7 @@ the release steps and [CHANGELOG.md](CHANGELOG.md) what each version holds.
 
 ## Roadmap
 
-The first fifteen milestones in [PLAN.md](PLAN.md) are done, on local-model
+All sixteen milestones in [PLAN.md](PLAN.md) are done, on local-model
 recordings where they named Claude (there was no API key). M10 tested the
 benchmark default on 50 questions that did not pick it, under a rule
 written down first. M11 bounded how far ahead of the clock one event may be,
@@ -703,38 +704,35 @@ the answer behind an opt-in second pass. M14 killed a batch at every point
 between the job's own writes and closed the one that hid a lost event from
 the check. M15 put those recorded runs and the agent's 40 answers on a
 [page anyone can click through](https://theasianfish.github.io/tributary/)
-(`site/`, `make site-check`).
+(`site/`, `make site-check`). M16 told a failed query's repair which column
+does exist: 8 questions improved and 3 got worse, too close for the rule, so
+the setting stays off. It also found that 20 of 45 first repairs were the
+failed statement again, word for word.
 
-Planned next ([PLAN.md](PLAN.md), "Evolution round 3"):
-
-- **M16, tell the repair what PostgreSQL said.** Repairs are 131 of the 562
-  recorded BIRD calls and buy one question in 100. The repair message drops
-  PostgreSQL's hint, and PostgreSQL has one for only 15 of the 48 failing
-  statements, while the catalog names an owning table for 44. Two settings,
-  the hint and the owning tables, measured on whether the repaired query
-  runs, under a rule written down first.
-
-After those:
-
-1. **Claude numbers.** The 40 warehouse questions and BIRD dev50 on Claude
+Next:
+1. **Repairs that cannot repeat.** Refuse a repair that is the failed
+   statement again and ask at a higher temperature, and test the owning
+   tables on fresh BIRD questions with corrected-track accuracy as the rule:
+   M16's exploratory reading there is 8 questions gained and 0 lost.
+2. **Claude numbers.** The 40 warehouse questions and BIRD dev50 on Claude
    Haiku 5.5 and Opus 5.5, recorded so CI replays them. RESULTS.md lists the
    commands and the estimated cost of each, and the `Live` workflow runs
    them once the repository has a key.
-2. **The `core` schema linker** (`link_core`: BM25 top-k, value tables and
+3. **The `core` schema linker** (`link_core`: BM25 top-k, value tables and
    shortest foreign-key paths). Its interface, strict tests and evaluation
    are in place. Then BIRD's eleven schemas pooled into one 75-table
    warehouse, where the full schema no longer fits the prompt and linking has
    to carry the answer.
-3. **The rest of the M7 grid** on the local model: the leave-one-out cells,
+4. **The rest of the M7 grid** on the local model: the leave-one-out cells,
    which M10 made the open question (value hints or examples?),
    and the vote at a lower temperature. The warehouse questions with value
    hints and examples are recorded now (28 / 40 against 25 / 40, +6 −3,
    p = 0.51): too few questions to turn them on by default, so more
    warehouse questions come first.
-4. **A shared rate-limit store** for multi-replica API deployments.
-5. **An Iceberg REST catalog** in place of the JDBC catalog, and a Trino
+5. **A shared rate-limit store** for multi-replica API deployments.
+6. **An Iceberg REST catalog** in place of the JDBC catalog, and a Trino
    dialect for the guard, so `/sql` can run guarded queries on the lake.
-6. **Late events into the lake.** A reconciliation pass writes missing
+7. **Late events into the lake.** A reconciliation pass writes missing
    events back to PostgreSQL only; the lake keeps its gap (74 of 100 late
    events in `make bench-late`), and its `stream_loss` check stays a plain
    counter. Writing them back needs a second writer on the Iceberg table

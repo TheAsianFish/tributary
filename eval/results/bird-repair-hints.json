@@ -1,0 +1,444 @@
+{
+ "server_version": "17.11 (Debian 17.11-1.pgdg13+2)",
+ "statements": [
+  {
+   "key": "00d436806a08a26139474a7370f55f0d11dbc02f7c44e01810cc2074ea5a02fd",
+   "database": "codebase_community",
+   "message": "column p.creationdate does not exist",
+   "hint": "Perhaps you meant to reference the column \"c.creationdate\" or the column \"p.creaiondate\".",
+   "owners": [
+    "codebase_community.comments.creationdate",
+    "codebase_community.posthistory.creationdate",
+    "codebase_community.postlinks.creationdate",
+    "codebase_community.users.creationdate",
+    "codebase_community.votes.creationdate"
+   ]
+  },
+  {
+   "key": "06275cf58a430515d9e487a57a4c6d425bf4e53fad49149fb30c58f4c79ecc5c",
+   "database": "superhero",
+   "message": "column t2.power_name does not exist",
+   "hint": null,
+   "owners": [
+    "superhero.superpower.power_name"
+   ]
+  },
+  {
+   "key": "14f8f32b7afd758bf658af086f098da2fec16bdc5e752ef3c293de1da96c1f45",
+   "database": "california_schools",
+   "message": "column t1.Grade Span does not exist",
+   "hint": null,
+   "owners": []
+  },
+  {
+   "key": "194390c86fc1dc2354bc07cc126349113900a07ff3fbdc417b59503a776496b2",
+   "database": "student_club",
+   "message": "column t1.link_to_event does not exist",
+   "hint": null,
+   "owners": [
+    "student_club.attendance.link_to_event",
+    "student_club.budget.link_to_event"
+   ]
+  },
+  {
+   "key": "1af388809b030d69f9ddb0469b122dd05b095a4fae585a37ca9cad07dd34c0b4",
+   "database": "toxicology",
+   "message": "column \"atom_id\" does not exist",
+   "hint": null,
+   "owners": [
+    "toxicology.atom.atom_id",
+    "toxicology.connected.atom_id"
+   ]
+  },
+  {
+   "key": "1c3bf60900c34388abd9a4f0aebd73eb7c848198d268c5ec29dbf28e8a3b3ba2",
+   "database": "thrombosis_prediction",
+   "message": "column e.cpk does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.laboratory.cpk"
+   ]
+  },
+  {
+   "key": "269541952348f94587356a4ef2ea0aa1e3964bfc9ef5a944101b74c81fd9a67b",
+   "database": "codebase_community",
+   "message": "column t3.tags does not exist",
+   "hint": "Perhaps you meant to reference the column \"t2.tags\".",
+   "owners": [
+    "codebase_community.posts.tags"
+   ]
+  },
+  {
+   "key": "29d07e9b68badd6d9d23287836af1ea000e48af25379d64e9ce19024ff97d427",
+   "database": "card_games",
+   "message": "column \"mtgocode\" does not exist",
+   "hint": "Perhaps you meant to reference the column \"cards.mtgoid\".",
+   "owners": [
+    "card_games.sets.mtgocode"
+   ]
+  },
+  {
+   "key": "31e42af122316a333794536976f4e2a55475a462b23d189cec85f2aef8690401",
+   "database": "california_schools",
+   "message": "column \"School Name\" does not exist",
+   "hint": null,
+   "owners": [
+    "california_schools.frpm.\"School Name\""
+   ]
+  },
+  {
+   "key": "3f473af836bd3fe5c3c0a9c4c0718613a64e945346e188cd6ab6e9ff331009ba",
+   "database": "thrombosis_prediction",
+   "message": "column t2.Examination Date does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.examination.\"Examination Date\""
+   ]
+  },
+  {
+   "key": "4463dac04b8885ba2a1852af7e7922146f3ac7b3904108f6b61542ab99d8e6b7",
+   "database": "card_games",
+   "message": "column t1.frameversion does not exist",
+   "hint": "Perhaps you meant to reference the column \"t2.frameversion\".",
+   "owners": [
+    "card_games.cards.frameversion"
+   ]
+  },
+  {
+   "key": "47fa3a1384fd493c14b22da337081d3f98c5eaec34d12a3c49db91af3efb35c9",
+   "database": "debit_card_specializing",
+   "message": "column \"segment\" does not exist",
+   "hint": null,
+   "owners": [
+    "debit_card_specializing.customers.segment",
+    "debit_card_specializing.gasstations.segment"
+   ]
+  },
+  {
+   "key": "49795bf847f511c9cc5318b63ce0b894800368ce2ef820d1480df1e6716436e4",
+   "database": "european_football_2",
+   "message": "column \"weight\" does not exist",
+   "hint": null,
+   "owners": [
+    "european_football_2.player.weight"
+   ]
+  },
+  {
+   "key": "4a6253de3c3fcbf9aa7e57c52a327d737163110aa1cbdd89a333ea4116336151",
+   "database": "toxicology",
+   "message": "column t1.bond_id does not exist",
+   "hint": "Perhaps you meant to reference the column \"t3.bond_id\".",
+   "owners": [
+    "toxicology.bond.bond_id",
+    "toxicology.connected.bond_id"
+   ]
+  },
+  {
+   "key": "4ac8beda44101694753a7b66c7c8235c63945b845400faaada18ae8fb76b13a4",
+   "database": "california_schools",
+   "message": "column t1.school does not exist",
+   "hint": "Perhaps you meant to reference the column \"t2.school\".",
+   "owners": [
+    "california_schools.schools.school"
+   ]
+  },
+  {
+   "key": "4fcf985b6d027e91a6834a15de1927d17441d23cc449e3cfb63e48d1a33e69c5",
+   "database": "california_schools",
+   "message": "column \"School\" does not exist",
+   "hint": "Perhaps you meant to reference the column \"schools.school\".",
+   "owners": [
+    "california_schools.schools.school"
+   ]
+  },
+  {
+   "key": "520a4d5e69708f751298ebf8627cccab840adfd5365b4ac6c27ee871e621095c",
+   "database": "debit_card_specializing",
+   "message": "column t2.customerid does not exist",
+   "hint": "Perhaps you meant to reference the column \"t1.customerid\".",
+   "owners": [
+    "debit_card_specializing.customers.customerid",
+    "debit_card_specializing.transactions_1k.customerid",
+    "debit_card_specializing.yearmonth.customerid"
+   ]
+  },
+  {
+   "key": "550e8f135215f9c9492e38bdd364eb5a5b4f2d40e039545d7854d7ffb67d4cd4",
+   "database": "european_football_2",
+   "message": "column \"finishing_rate\" does not exist",
+   "hint": null,
+   "owners": []
+  },
+  {
+   "key": "597cd3689182ef434aedd9bb84217d3c2d83907b8eec441f9ea79bf58ef35b22",
+   "database": "thrombosis_prediction",
+   "message": "column \"hgb\" does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.laboratory.hgb"
+   ]
+  },
+  {
+   "key": "60ce2b5c19dc7e2b9f8c523d770e9c286e036f64d3b940d265a914995534393e",
+   "database": "thrombosis_prediction",
+   "message": "column \"birthday\" does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.patient.birthday"
+   ]
+  },
+  {
+   "key": "64347b93fd1884745042ebf8c9a0f06a556e3a2965911a274c23b8565bd60eac",
+   "database": "thrombosis_prediction",
+   "message": "column t1.hgb does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.laboratory.hgb"
+   ]
+  },
+  {
+   "key": "64c81eb9cba7612e13dc64bf0438ad85cf418c02b8032bcc3aadd2c12b9d282c",
+   "database": "formula_1",
+   "message": "column \"country\" does not exist",
+   "hint": null,
+   "owners": [
+    "formula_1.circuits.country"
+   ]
+  },
+  {
+   "key": "68dc3385631700f224655c907437bee2e84e95f4a5eae69958762696d5f69d76",
+   "database": "thrombosis_prediction",
+   "message": "column \"age\" does not exist",
+   "hint": null,
+   "owners": []
+  },
+  {
+   "key": "68fd2e1d538df056fe030353fba3cb6c5beb7d92e2acbfb42a3ee9ff931b79d5",
+   "database": "thrombosis_prediction",
+   "message": "column e.RNP does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.laboratory.rnp"
+   ]
+  },
+  {
+   "key": "7f681fa7943fd8f45db1967efb0427e5aeebef3daf60ebcee12c2be3de02699c",
+   "database": "toxicology",
+   "message": "column t1.atom_id does not exist",
+   "hint": null,
+   "owners": [
+    "toxicology.atom.atom_id",
+    "toxicology.connected.atom_id"
+   ]
+  },
+  {
+   "key": "854ded611a10e1e7d5063c188bc34eee72d12e89549f43269f0deb8fc284b583",
+   "database": "thrombosis_prediction",
+   "message": "column t2.igm does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.laboratory.igm"
+   ]
+  },
+  {
+   "key": "8ad4a58eef9b3ae3ec693fc2b9322cced609af3bed2ff0bc9cbcf6ef96571dac",
+   "database": "california_schools",
+   "message": "column t1.enrollment does not exist",
+   "hint": null,
+   "owners": []
+  },
+  {
+   "key": "911f7eb6176df2478adf2baf07451e0683bd6d859b95bdaad817eeed3440ebe7",
+   "database": "california_schools",
+   "message": "column t1.school does not exist",
+   "hint": "Perhaps you meant to reference the column \"t2.school\".",
+   "owners": [
+    "california_schools.schools.school"
+   ]
+  },
+  {
+   "key": "9b45806f2e2d0b2ec9e8863468809cb6aad5826b7c80d53e3185877e1f98768e",
+   "database": "toxicology",
+   "message": "column t1.molecule_id does not exist",
+   "hint": null,
+   "owners": [
+    "toxicology.atom.molecule_id",
+    "toxicology.bond.molecule_id",
+    "toxicology.molecule.molecule_id"
+   ]
+  },
+  {
+   "key": "9cee24a58a660bcc2fe91813b85cb54bab710bdd956b6c0094f23a474cbe946d",
+   "database": "european_football_2",
+   "message": "column \"finishing\" does not exist",
+   "hint": null,
+   "owners": [
+    "european_football_2.player_attributes.finishing"
+   ]
+  },
+  {
+   "key": "9f5adb884b0ef28824da3b3a1ed69728c4d30643e94a611a1cc652c9e6df1378",
+   "database": "california_schools",
+   "message": "column t1.school does not exist",
+   "hint": "Perhaps you meant to reference the column \"t2.school\".",
+   "owners": [
+    "california_schools.schools.school"
+   ]
+  },
+  {
+   "key": "a9c58728cb71526762add87a03549b3c243da0f9b4433d10154ddbb8513f7c92",
+   "database": "card_games",
+   "message": "column \"block\" does not exist",
+   "hint": null,
+   "owners": [
+    "card_games.sets.block"
+   ]
+  },
+  {
+   "key": "ac2dd6edaaf0e5b67105927b36f9ecc9d04ad75fd133cf8c7e635b0a7bedae80",
+   "database": "european_football_2",
+   "message": "column \"finishing\" does not exist",
+   "hint": null,
+   "owners": [
+    "european_football_2.player_attributes.finishing"
+   ]
+  },
+  {
+   "key": "b5dcc08b2a136d2bfcf632e26318860bcf8de51f0b065d5a8d08c13789f1dd3b",
+   "database": "european_football_2",
+   "message": "column \"finishing\" does not exist",
+   "hint": null,
+   "owners": [
+    "european_football_2.player_attributes.finishing"
+   ]
+  },
+  {
+   "key": "b6a2ca363823f20bceb62fa2fd0280298355d2e4529ed87d14f51022f8e23fe4",
+   "database": "codebase_community",
+   "message": "column t3.tags does not exist",
+   "hint": "Perhaps you meant to reference the column \"t2.tags\".",
+   "owners": [
+    "codebase_community.posts.tags"
+   ]
+  },
+  {
+   "key": "be6cbe7e3180e9f57307a7111b3b922779951c361ea47d1b2d71a0c9e44050ae",
+   "database": "card_games",
+   "message": "column \"block\" does not exist",
+   "hint": null,
+   "owners": [
+    "card_games.sets.block"
+   ]
+  },
+  {
+   "key": "c4390270892ae802f9b4151d6be23ac12bbb213675d8a2f2702a79759c7af7cc",
+   "database": "card_games",
+   "message": "column t1.frameversion does not exist",
+   "hint": "Perhaps you meant to reference the column \"t2.frameversion\".",
+   "owners": [
+    "card_games.cards.frameversion"
+   ]
+  },
+  {
+   "key": "c9eb0003b04c329ca33fd0c9ccecb9079a514cd0c31970701c40e7a69256b962",
+   "database": "california_schools",
+   "message": "column t2.School Name does not exist",
+   "hint": "Perhaps you meant to reference the column \"t1.School Name\".",
+   "owners": [
+    "california_schools.frpm.\"School Name\""
+   ]
+  },
+  {
+   "key": "cdce6e283689d9048012113f8f313f587d017a4c24aa8ffd72630c82bd50b99e",
+   "database": "california_schools",
+   "message": "column \"charter\" does not exist",
+   "hint": null,
+   "owners": [
+    "california_schools.schools.charter"
+   ]
+  },
+  {
+   "key": "d5aaf7d70ed3d16a41fed7238ed78440d8ee4f1aab2c6b800a0dad5b6cddf965",
+   "database": "financial",
+   "message": "column t2.client_id does not exist",
+   "hint": "Perhaps you meant to reference the column \"t1.client_id\".",
+   "owners": [
+    "financial.client.client_id",
+    "financial.disp.client_id"
+   ]
+  },
+  {
+   "key": "de2d69a329f766971cc0e17ddea790c7597f478e635bbdd3705b8c3d0a8f56e9",
+   "database": "thrombosis_prediction",
+   "message": "column t2.igm does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.laboratory.igm"
+   ]
+  },
+  {
+   "key": "de7c95838e107ca6965314be564a45f5ad730b6bdd5f5848705fb96cb05ea4fc",
+   "database": "card_games",
+   "message": "column t1.frameversion does not exist",
+   "hint": "Perhaps you meant to reference the column \"t2.frameversion\".",
+   "owners": [
+    "card_games.cards.frameversion"
+   ]
+  },
+  {
+   "key": "dea8f401f939c7d26480b7b4ee9b37fa04debcfce5ca834bb39258010a42fd2a",
+   "database": "thrombosis_prediction",
+   "message": "column examination.hgb does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.laboratory.hgb"
+   ]
+  },
+  {
+   "key": "e2ccacfb3e2493cafa590b0ebd043b04548062b6b69dff0fe8fa0160a85aacff",
+   "database": "thrombosis_prediction",
+   "message": "column t2.cpk does not exist",
+   "hint": null,
+   "owners": [
+    "thrombosis_prediction.laboratory.cpk"
+   ]
+  },
+  {
+   "key": "e438e0c34ed27244f71f5f24d91096f8daec2e28105862e9c77cc7fe7f71f5ee",
+   "database": "debit_card_specializing",
+   "message": "column \"currency\" does not exist",
+   "hint": null,
+   "owners": [
+    "debit_card_specializing.customers.currency"
+   ]
+  },
+  {
+   "key": "f1474cb319209415776c44da9bdaf84e6c33ae977b3e3901a9ef215fa4fb0a34",
+   "database": "student_club",
+   "message": "column t1.link_to_event does not exist",
+   "hint": null,
+   "owners": [
+    "student_club.attendance.link_to_event",
+    "student_club.budget.link_to_event"
+   ]
+  },
+  {
+   "key": "f745640e24b3ae1eba742fe911277103338500321cd1d041aa4f795f97e140d4",
+   "database": "european_football_2",
+   "message": "column \"weight\" does not exist",
+   "hint": null,
+   "owners": [
+    "european_football_2.player.weight"
+   ]
+  },
+  {
+   "key": "f8b1b9b6cc0386fa1512050cb04e737aeaed2db450f5c51dcb44d990c86e7ae8",
+   "database": "european_football_2",
+   "message": "column \"weight\" does not exist",
+   "hint": null,
+   "owners": [
+    "european_football_2.player.weight"
+   ]
+  }
+ ]
+}

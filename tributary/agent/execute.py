@@ -74,11 +74,20 @@ _OVER_CAP = re.compile(re.escape(OVER_CAP_MARKER) + r"(\d+)")
 class ExecutionError(Exception):
     """The database refused or failed the query; ``kind`` says how."""
 
-    def __init__(self, kind: ErrorKind, message: str, sqlstate: str | None = None) -> None:
+    def __init__(
+        self,
+        kind: ErrorKind,
+        message: str,
+        sqlstate: str | None = None,
+        hint: str | None = None,
+    ) -> None:
         super().__init__(message)
         self.kind: ErrorKind = kind
         self.message = message
         self.sqlstate = sqlstate
+        # PostgreSQL's HINT line, when it sent one. Not part of feedback(): the planner adds
+        # it to a repair only when asked to (tributary/agent/repair.py).
+        self.hint = hint
 
     @property
     def repairable(self) -> bool:
@@ -184,7 +193,7 @@ def _classify(exc: psycopg.Error, max_result_bytes: int | None = None) -> Execut
         kind = "connection"
     else:
         kind = "database"
-    return ExecutionError(kind, message, sqlstate)
+    return ExecutionError(kind, message, sqlstate, getattr(diag, "message_hint", None))
 
 
 def plan_cost(explain_json: Any) -> float:

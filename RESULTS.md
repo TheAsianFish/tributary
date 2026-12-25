@@ -1434,8 +1434,9 @@ eval-warehouse` 25 / 40.
 qualified name that was not a column. That changed 51 of the 381 recorded
 model statements. All 51 were model typos, such as `T1.link_to_event` on the
 wrong table or `fe.edits` on `fct_edits`, which PostgreSQL had already
-refused with "column does not exist". That message, with its hint, is what
-the model repaired from. A name that is neither a column nor a callable
+refused with "column does not exist". That message is what the model repaired
+from (without PostgreSQL's hint, which the executor dropped: see
+[M16](#tell-the-repair-what-postgresql-said-m16)). A name that is neither a column nor a callable
 function cannot hide a call, so it is left to the database. The list
 (`tributary/agent/pg_functions.py`, 1,074 names) is generated from the
 server, and `make test-warehouse` fails if the server it runs against has a
@@ -2468,10 +2469,287 @@ step order is the recorded clock's: Spark's own files are read by
 modification time, the other steps by the hook's or PostgreSQL's clock on
 the same host.
 
+## Tell the repair what PostgreSQL said (M16)
+
+When a draft fails, the planner sends the database's error back and asks for
+another query. 131 of the 562 recorded BIRD calls are such repairs, and they
+buy `full` one question in 100. Most follow a column that does not exist.
+The model was told only that, never which column does exist, although
+PostgreSQL often says so in the error's `HINT` and the catalog nearly always
+knows. This section asks whether the repairs are weak because the model
+cannot fix its SQL or because the message leaves that out.
+
+**The answer: naming the owning tables beside PostgreSQL's hint rescues more
+repairs than it breaks, but not by enough for the rule, so both settings stay
+off.** `+h+o` improved
+8 questions and worsened 3 (p = 0.23, *inconclusive*); PostgreSQL's hint
+alone changed 4 (*too few to tell*). The recordings also show a plainer
+cause: in 20 of the 45 chains the first repair is the statement that had just
+failed, word for word, and none of those 20 ever runs.
+
+### What was already known, with no model
+
+`uv run python -m eval.bird.repair hints` runs every statement recorded before
+M16 that failed on an unknown column (SQLSTATE 42703) again, on the databases
+`make bird` loads, and looks the missing name up in the catalog the agent sees (any
+case). Raw output:
+[`eval/results/bird-repair-hints.json`](eval/results/bird-repair-hints.json).
+
+<!-- repair:hints -->
+| Distinct statements recorded with an unknown-column error | Count |
+|---|---:|
+| Asked again on PostgreSQL 17.11: same error | 48 |
+| PostgreSQL sends a hint | 15 |
+| A table in the catalog has a column of the missing name | 44 |
+| Both / neither | 15 / 4 |
+| Owning columns per owned statement, most | 5 |
+<!-- /repair:hints -->
+
+A hint is scarcer than an owner because PostgreSQL only looks at the tables
+the statement already reads. It can also mislead: for a missing `mtgocode` it
+suggests `cards.mtgoid`, while the column is in `sets`.
+
+### Fixed before any model call
+
+<!-- m16:prereg -->
+**The unit.** A chain is one distinct prompt under one prompt variant whose
+first draft fails on an unknown column. It *runs* when it ends in a statement
+PostgreSQL executes, within two repairs. The recorded `qwen2.5-coder:7b` runs
+(`full`, `full+a`, `full+v+f+a` on dev50 and holdout50, `bm25-k4` on dev50,
+both tracks) hold 45 chains on 27 questions; 20 run, and 25, on 17 questions,
+do not. Those runs are the baseline and are not re-run.
+
+**The two settings.** Both change the repair message only. `+h` adds a line
+`Hint: <PostgreSQL's hint>` after any database error that came with one.
+`+h+o` adds after that, for an unknown column, `A column of that name exists
+in: <schema.table.column, ...>.`, every table in the catalog with a column of
+that name in any case, quoted as SQL needs, at most 8. A repair about which
+nothing more is known sends the message it sends today and replays from the
+recordings.
+
+**The run.** `make eval PROVIDER=ollama MODEL=qwen2.5-coder:7b RECORD=1
+RESUME=1` with `VARIANTS=full+h,full+h+o,full+a+h,full+a+h+o,full+v+f+a+h,`
+`full+v+f+a+h+o` on `SUBSET=holdout50`, and those plus `bm25-k4+h,`
+`bm25-k4+h+o` on `SUBSET=dev50`: Ollama 0.40.6, model digest `dae161e27b0e`,
+temperature 0, seed 0, one request at a time.
+
+**The rule, for each setting against the recorded repairs.** A question
+improves when more of its chains run, and worsens when fewer do. The test is
+an exact two-sided sign test over the questions that changed.
+
+- Fewer than six questions changed: *too few to tell* (five that all agree
+  give p = 0.0625).
+- p < 0.05 with more improved than worsened: the setting *helps*. The other
+  way round: it *hurts*.
+- Anything else: *inconclusive*.
+
+The setting that helps becomes the default of `make eval`'s live run and of
+the product's agent; if both help, the one with the larger net gain, and the
+shorter message on a tie. If neither helps, both stay off. Execution accuracy
+is reported and has no vote.
+
+**What the counts already decide.** A question can only improve if a chain
+that fails today is told something new. PostgreSQL has a hint for a recorded
+failure in such chains on 5 questions, so `+h` alone cannot reach *helps*;
+what it can still show is harm, or that it is too little. The owning tables
+reach such chains on 16 of the 17.
+
+**The hypotheses.**
+
+1. `+h` changes too few questions to tell.
+2. `+h+o` makes at least one more chain run on 6 or more of the 17 questions,
+   and makes no question worse.
+3. Official execution accuracy moves by at most three questions in 100 for
+   each of `full`, `full+a` and `full+v+f+a` under `+h+o`, with no paired
+   p below 0.05.
+
+**The control.** The new repairs are answered on this machine and compared
+with repairs recorded on another day. Ten recorded repair requests (the
+smallest fingerprints) are asked again live first. If more than two come back
+with other SQL, the recorded chains' repairs are asked again too, and the
+comparison against that fresh baseline is reported beside the rule's.
+<!-- /m16:prereg -->
+
+### The chains, by question and by variant
+
+Chains that end in a statement that executes, within two repairs:
+
+<!-- repair:questions -->
+| Question | Subset | Chains | Run, as recorded | Run, `+h` | Run, `+h+o` |
+|---:|---|---:|---:|---:|---:|
+| 23 | dev50 | 2 | 1 | 1 | 1 |
+| 46 | holdout50 | 1 | 0 | 1 (+1) | 1 (+1) |
+| 62 | dev50 | 1 | 1 | 1 | 1 |
+| 77 | dev50 | 3 | 3 | 3 | 3 |
+| 83 | dev50 | 1 | 0 | 0 | 0 |
+| 168 | holdout50 | 1 | 1 | 0 (-1) | 0 (-1) |
+| 198 | dev50 | 2 | 1 | 1 | 1 |
+| 234 | holdout50 | 1 | 0 | 0 | 0 |
+| 405 | dev50 | 3 | 3 | 3 | 1 (-2) |
+| 469 | holdout50 | 1 | 1 | 1 | 1 |
+| 530 | dev50 | 3 | 1 | 3 (+2) | 3 (+2) |
+| 584 | holdout50 | 1 | 1 | 1 | 1 |
+| 637 | dev50 | 1 | 0 | 1 (+1) | 1 (+1) |
+| 779 | dev50 | 1 | 0 | 0 | 1 (+1) |
+| 915 | dev50 | 1 | 1 | 1 | 1 |
+| 1058 | dev50 | 2 | 0 | 0 | 1 (+1) |
+| 1144 | dev50 | 3 | 2 | 2 | 1 (-1) |
+| 1238 | holdout50 | 2 | 1 | 1 | 2 (+1) |
+| 1239 | holdout50 | 1 | 1 | 1 | 1 |
+| 1255 | holdout50 | 1 | 0 | 0 | 1 (+1) |
+| 1265 | dev50 | 1 | 0 | 0 | 0 |
+| 1281 | holdout50 | 1 | 1 | 1 | 1 |
+| 1302 | holdout50 | 3 | 0 | 0 | 3 (+3) |
+| 1404 | dev50 | 4 | 0 | 0 | 0 |
+| 1479 | holdout50 | 1 | 1 | 1 | 1 |
+| 1481 | holdout50 | 1 | 0 | 0 | 0 |
+| 1528 | holdout50 | 2 | 0 | 0 | 0 |
+| **27** | | **45** | **20** | **23** | **27** |
+<!-- /repair:questions -->
+
+<!-- repair:variants -->
+| Variant | Chains | Run, as recorded | Run, `+h` | Run, `+h+o` |
+|---|---:|---:|---:|---:|
+| `full` | 8 | 2 | 2 | 5 |
+| `bm25-k4` | 3 | 1 | 2 | 2 |
+| `full+a` | 17 | 7 | 9 | 9 |
+| `full+v+f+a` | 17 | 10 | 10 | 11 |
+<!-- /repair:variants -->
+
+### The settings, under the rule
+
+<!-- repair:rule -->
+| Setting | Questions improved | Worsened | Sign test, p | The rule says | Chains rescued / broken | Rescued answers, official: right / wrong | Corrected: right / wrong | First repairs told more | Input tokens added, mean / max |
+|---|---:|---:|---:|---|---:|---:|---:|---:|---:|
+| `+h` | 3 | 1 | 0.6250 | **too few to tell** | 4 / 1 | 0 / 3 | 1 / 1 | 16 of 45 | 15 / 24 |
+| `+h+o` | 8 | 3 | 0.2266 | **inconclusive** | 12 / 5 | 2 / 7 | 9 / 1 | 43 of 45 | 25 / 70 |
+<!-- /repair:rule -->
+
+A chain whose wording differs between the tracks is graded on one track only,
+so a row's graded answers do not add up to its rescued chains. Tokens are
+those of the same first repair with the notes and without.
+
+**What the rule decides.** Neither setting helps, so neither is switched on:
+`make eval`'s live variants stay `full` and `full+v+f+a`, and
+`TRIBUTARY_AGENT_REPAIR_HINT` and `TRIBUTARY_AGENT_REPAIR_OWNERS` stay
+`false`.
+
+**What the five broken chains have in common.** They ran as recorded and
+fail when told more. In three (question 405 under `full` and `full+a`, 168
+under `full+v+f+a`) the note turned a working repair into the failed
+statement again, three times over. On 405 the model had filtered
+`set_translations` on `block`; told that `block` is in `card_games.sets`, it
+kept the filter that the bare error had made it drop. The other two (question
+1144, official and corrected wording) rewrote the table name to the qualified
+form the note uses, and kept the missing column in the outer `WHERE`. All
+five had run to a wrong answer, so no correct answer was lost.
+
+<!-- repair:resent -->
+| Repairs | Chains | First repair is the failed statement again | Of those, never run | Chains stuck that way as recorded that now run |
+|---|---:|---:|---:|---:|
+| as recorded | 45 | 20 | 20 | - |
+| `+h` | 45 | 20 | 19 | 2 |
+| `+h+o` | 45 | 13 | 12 | 9 |
+<!-- /repair:resent -->
+
+This table was not planned; it came from reading those five. A greedy model
+that repeats itself once has little reason to stop. The owners cut the
+repeats from 20 to 13, and 9 of the 12 rescued chains had been stuck that
+way. So the missing fact is part of the cause, but not all of it: with the
+owners named, 12 of the 18 chains that still fail are repeats.
+
+### Execution accuracy
+
+<!-- repair:accuracy -->
+| Variant | Track | n | No repairs | As recorded | `+h`: EX, +gained -lost (p) | `+h+o`: EX, +gained -lost (p) |
+|---|---|---:|---:|---:|---:|---:|
+| `full` | official | 100 | 37 | 38 | 38, +0 -0 (1.00) | 39, +1 -0 (1.00) |
+| `full` | corrected | 91 | 34 | 37 | 37, +0 -0 (1.00) | 41, +4 -0 (0.12) |
+| `bm25-k4` | official | 50 | 21 | 21 | 21, +0 -0 (1.00) | 21, +0 -0 (1.00) |
+| `bm25-k4` | corrected | 45 | 16 | 17 | 17, +0 -0 (1.00) | 18, +1 -0 (1.00) |
+| `full+a` | official | 100 | 40 | 41 | 41, +0 -0 (1.00) | 41, +0 -0 (1.00) |
+| `full+a` | corrected | 91 | 40 | 41 | 41, +0 -0 (1.00) | 42, +1 -0 (1.00) |
+| `full+v+f+a` | official | 100 | 48 | 50 | 50, +0 -0 (1.00) | 51, +1 -0 (1.00) |
+| `full+v+f+a` | corrected | 91 | 51 | 53 | 54, +1 -0 (1.00) | 57, +4 -0 (0.12) |
+<!-- /repair:accuracy -->
+
+As recorded, `full`'s repairs buy one official question in 100 (37 to 38).
+With `+h+o` they buy two (37 to 39). Repairs that run are not repairs that
+are right: of the 9 rescued chains graded on the official track, 7 run and
+are wrong.
+
+**The two tracks disagree, and here it matters.** Graded on the corrected
+track, 9 of 10 rescued answers are right. On question 1302 the wording is the
+same in both tracks and so is the rescued SQL: it counts patients, as the
+question asks, while BIRD's official gold counts joined laboratory rows
+(`COUNT(T1.ID)` without `DISTINCT`). The corrected gold counts patients too.
+
+<!-- repair:by-question -->
+| Setting | Track | Questions gained | Lost | Sign test, p (exploratory) |
+|---|---|---:|---:|---:|
+| `+h` | official | 0 | 0 | 1.0000 |
+| `+h` | corrected | 1 | 0 | 1.0000 |
+| `+h+o` | official | 2 | 0 | 0.5000 |
+| `+h+o` | corrected | 8 | 0 | 0.0078 |
+<!-- /repair:by-question -->
+
+This second table takes the question as the unit, over every variant that ran
+it. It is exploratory: the rule was fixed on whether repairs run, accuracy
+had no vote, and I looked at four such rows after the run. The last row is a
+reason to test `+h+o` again on questions that did not suggest it (see
+[To measure](#to-measure)), not a reason to turn it on.
+
+### The hypotheses, answered
+
+| Hypothesis | Result |
+|---|---|
+| 1. `+h` changes too few questions to tell | **Held.** 4 changed: 3 improved, 1 worsened. |
+| 2. `+h+o` makes a chain run on 6 or more of the 17 questions, and none worse | **Failed**, on its second half: 8 improved, but 3 worsened. I had not expected more information to make a repair worse. |
+| 3. Official accuracy moves by at most three questions in 100 under `+h+o`, no p below 0.05 | **Held.** +1, 0 and +1 for `full`, `full+a` and `full+v+f+a`, each p = 1.00. |
+
+### Beside published self-correction
+
+Two papers ablate a repair step. They use other models, benchmarks and
+protocols, so this is context and not a comparison:
+
+- [DIN-SQL](https://arxiv.org/abs/2304.11015) (Table 5, Spider dev,
+  execution accuracy): GPT-4 73.3 without self-correction, 74.2 with its
+  "gentle" prompt and 70.0 with its "generic" one. There too, how the model is
+  asked decides whether correction helps or hurts. Its module sees no
+  database error.
+- [MAC-SQL](https://arxiv.org/abs/2312.11242) (Table 3, BIRD dev, GPT-4):
+  54.76 without its refiner, 59.39 with it. The refiner runs the SQL and also
+  acts on empty results.
+
+### The run
+
+`qwen2.5-coder:7b` (digest `dae161e27b0e`) on Ollama 0.40.6 in Compose, 4 vCPU,
+temperature 0, seed 0, one request at a time, $0. The command is the one in the
+block above. 110 replies were new: 189 minutes of model time, median 81 s,
+longest 564 s. Everything else replayed. They were recorded in two sessions on two
+machines, because the first was cut off: 91 replies, then 19. The runs that
+finished each report took 3,985 s (holdout50, 35 new replies) and 992 s (dev50,
+19). BIRD's own `calculate_ex` agrees with this scorer on all 1,115 pairs.
+
+*The control.* Ten recorded repairs were asked again in each session, the
+second time on an AMD EPYC 9V45. Both times all ten came back with the same
+SQL, and nine with the same text. That is within the two changes allowed, so
+the recorded repairs stand as the baseline. Raw output:
+[first](eval/results/bird-repair-control.json),
+[second](eval/results/bird-repair-control-2.json).
+
+**What this does not show.** One 7B model, greedy, on one benchmark; a
+stronger model may not repeat itself. The owning tables never ran without the
+hint, so `+h+o` is the two together: the hint alone already improves 3 of its
+8 questions (46, 530, 637) and worsens 1 of its 3 (168). The rule reads chains
+whose *first* draft names an unknown column. The settings also reach later
+failures, which the accuracy tables include and the rule does not.
+
 ## To measure
 
 | What | Command | Milestone | Cost |
 |---|---|---|---|
+| `+h+o` against the recorded repairs on BIRD questions outside dev50 and holdout50, with corrected-track accuracy by question as the rule, fixed first (M16's exploratory 8 to 0) | needs a new subset in `eval/bird/data.py`, then `make bird && make eval PROVIDER=ollama MODEL=qwen2.5-coder:7b SUBSET=<new> VARIANTS=full,full+h+o,full+v+f+a,full+v+f+a+h+o RECORD=1` | after M16 | $0; hours of CPU, first drafts included |
 | The 40 warehouse questions on Claude, recorded so the fake provider replays them (M3 is done on the `qwen2.5-coder:7b` recordings; this adds the Claude column) | `ANTHROPIC_API_KEY=... TRIBUTARY_RECORDINGS_PATH=tests/recordings/warehouse.jsonl make record PROVIDER=anthropic` (default model `claude-opus-5-5`) | M3 | est. under $1 on Opus 5.5 (about 46 calls with a cached ~3k-token prefix), a few cents on `TRIBUTARY_MODEL=claude-haiku-5-5` |
 | BIRD dev50 on Claude Haiku 5.5, both variants and tracks, recorded so CI replays it | `docker compose up -d postgres && make bird && ANTHROPIC_API_KEY=... make eval PROVIDER=anthropic MODEL=claude-haiku-5-5 RECORD=1` | M4 | see [Cost](#cost): estimated from this run's measured tokens |
 | BIRD, all 500 questions on Claude Haiku 5.5 | `... make eval PROVIDER=anthropic MODEL=claude-haiku-5-5 SUBSET=all RECORD=1` | M7 | see [Cost](#cost) |
