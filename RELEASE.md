@@ -31,6 +31,15 @@ an unrelated project); the import name and the command are `tributary`.
    package's settings on GitHub and set its visibility (public if the images
    should be pullable without logging in) and link it to the repository.
 
+5. **GitHub Pages, for the showcase.** Under *Settings → Pages → Build and
+   deployment*, set *Source* to *GitHub Actions*
+   (https://github.com/TheAsianFish/tributary/settings/pages). `pages.yml`
+   then builds, tests and deploys `site/` on every push to `main` that touches
+   it, with the workflow's own `GITHUB_TOKEN`, to
+   https://theasianfish.github.io/tributary/. If the first push ran before the
+   setting was changed, run it by hand: `gh workflow run pages.yml --ref main`.
+   While the repository is private the workflow skips with a notice.
+
 ## Every release
 
 1. **Dry-run on the release branch.** Push the branch, then run both
@@ -97,3 +106,4 @@ an unrelated project); the import name and the command are `tributary`.
   Compose) and `tributary-stream` (the Spark job and the producer, with the
   sample baked in). The Airflow and MinIO images are built locally by
   `docker compose` and not published.
+- **Showcase:** `site/`, on GitHub Pages. It follows `main`, not the tags.

@@ -1,4 +1,10 @@
-# Tributary
+# Tributary · [live showcase: kill the job, watch it recover](https://theasianfish.github.io/tributary/)
+
+[![The showcase: batch 4 killed after two of its three partitions committed, then replayed. The primary key absorbs the 3,358 rows already there and all 50,000 events are in PostgreSQL once](docs/showcase.png)](https://theasianfish.github.io/tributary/)
+
+The showcase replays committed recordings in the browser: pick where the job
+was killed and step through every write, or read the agent's 40 answers by
+whether two prompts agreed.
 
 Streaming data platform with an evaluated analytics agent.
 
@@ -20,7 +26,7 @@ every claim about it is a command that re-runs the measurement.
 
 ![Demo: the running Compose stack, the 50,000 sample events in PostgreSQL once each, guarded queries through tributary sql (a DELETE and a disguised pg_terminate_backend both blocked), and a question answered by tributary ask with its SQL and provenance](docs/demo.gif)
 
-**Status: release 0.1.0, and the first fourteen milestones in
+**Status: release 0.1.0, and the first fifteen milestones in
 [PLAN.md](PLAN.md) done.** What was measured, in seven lines (the
 [full table](#results) is below, and [RESULTS.md](RESULTS.md) has each
 number's command and raw output; every model call ran on a local model, $0):
@@ -666,7 +672,7 @@ runs are listed there under "To measure", with their estimated cost.
 | BIRD dev50, M7 planner features (`make eval`, `qwen2.5-coder:7b`, $0) | Dropping the "unanswerable" exit: 21 → 25 / 50 (refusals 11 → 0, but only 4 of the 11 become right). Adding value hints and three worked examples: 26 / 50 official and 18 → 26 / 45 corrected, challenging questions 2 → 4 of 10 official and 1 → 7 of 9 corrected, for 13% more input tokens; neither pairing against the baseline is significant at n = 50 (McNemar p = 0.23 and 0.10) |
 | Failure taxonomy (30 baseline failures, hand-labelled) | 11 refusals, 5 queries that never ran, 3 questionable gold labels; the rest are wrong literals, misread evidence, joins and shape |
 | BIRD holdout50, the M7 default on 50 fresh questions (`make eval`, `qwen2.5-coder:7b`, $0) | Under a rule written before the run, `full+v+f+a` stays the default: 24 / 50 official and 27 / 46 corrected, against 16 and 19 for `full+a` and 17 and 19 for `full`. The answer-every-question rule alone did not replicate (+3 −4 against `full`): it fixes refusals but changes answers the baseline had right. Pooled with dev50 (n = 100), `full+v+f+a` against `full` is +18 −6, p = 0.023 |
-| Beside BIRD's own published baselines (Mini-Dev, PostgreSQL, all 500 questions; not re-run here) | gpt-4-turbo 36.0% and llama3-8b 18.4%, each one zero-shot call. Here, on 100 stratified questions: 37 / 100 with one call and the full schema, 50 / 100 with repairs, value hints and examples (95% CI 40–60%); on the 50 held-out questions alone the interval (35–62%) still contains GPT-4's figure, so this is level with it, not ahead |
+| Beside BIRD's own published baselines (Mini-Dev, PostgreSQL, all 500 questions; not re-run here) | gpt-4-turbo 36.0% and llama3-8b 18.4%, each one zero-shot call. Here, on 100 stratified questions: 37 / 100 with one call and the full schema, 50 / 100 with repairs, value hints and examples (95% CI 40–60%); on the 50 held-out questions alone the interval (35–62%) still contains GPT-4's figure, so this is level with it, not ahead. Both are far behind today's models: BIRD's current table, on its 2026 revision of the questions (not run here), has GPT-6.1 Sol at 89.0% and Claude Opus 5.5 at 87.0% |
 | Replay of the BIRD runs (what CI tests) | dev50's 380 verdicts of four variants in 9 s and holdout50's 288 of three in 9 s (mostly loading the value index), no model and no database |
 | Clean-checkout quickstart (M8, this machine, warm Docker build cache) | `docker compose up -d --build` to all 50,000 events in PostgreSQL in under 3 min; `pip install '.[warehouse]'` 78 s; `tributary warehouse refresh` 90 s (8 relations, 49 checks passing); the guarded `sql` queries and both `ask` paths (live `qwen2.5-coder:7b` in 5 min 10 s on CPU, the recorded replay in under 50 ms) gave the README's answers |
 | Release dry runs (M8) | `release.yml` (build, `twine check --strict`, clean-venv install) and `images.yml` (both images for amd64 and arm64, nothing pushed) green under `act` |
@@ -677,12 +683,13 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). `make check` is the gate (ruff,
 mypy strict, offline unit tests including Spark in local mode);
 `make test-warehouse` runs dbt and the warehouse DAG against a bare
 PostgreSQL; `make test-integration` runs against Compose; `make dist` builds
-and checks the package the way a release does. [RELEASE.md](RELEASE.md) has
+and checks the package the way a release does; `make site-check` builds the
+showcase and drives it in a browser. [RELEASE.md](RELEASE.md) has
 the release steps and [CHANGELOG.md](CHANGELOG.md) what each version holds.
 
 ## Roadmap
 
-The first fourteen milestones in [PLAN.md](PLAN.md) are done, on local-model
+The first fifteen milestones in [PLAN.md](PLAN.md) are done, on local-model
 recordings where they named Claude (there was no API key). M10 tested the
 benchmark default on 50 questions that did not pick it, under a rule
 written down first. M11 bounded how far ahead of the clock one event may be,
@@ -694,14 +701,12 @@ under a rule fixed first, whether two prompt passes agreeing says an answer
 is right (it does: 22 / 25 against 3 / 15), and shows that agreement with
 the answer behind an opt-in second pass. M14 killed a batch at every point
 between the job's own writes and closed the one that hid a lost event from
-the check.
+the check. M15 put those recorded runs and the agent's 40 answers on a
+[page anyone can click through](https://theasianfish.github.io/tributary/)
+(`site/`, `make site-check`).
 
-Planned next, in this order ([PLAN.md](PLAN.md), "Evolution round 3"):
+Planned next ([PLAN.md](PLAN.md), "Evolution round 3"):
 
-- **M15, a live showcase** on GitHub Pages: pick a recorded crash point and
-  watch the batch recover on a timeline, and walk the 40 warehouse questions
-  by whether the two prompts agreed. It replays committed recordings and
-  says so.
 - **M16, tell the repair what PostgreSQL said.** Repairs are 131 of the 562
   recorded BIRD calls and buy one question in 100. The repair message drops
   PostgreSQL's hint, and PostgreSQL has one for only 15 of the 48 failing

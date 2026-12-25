@@ -1,0 +1,32 @@
+name: Site
+
+# The showcase: type-check, the trace arithmetic against the recorded totals, the
+# production build, and a browser on the built page. The data the page bundles is
+# committed under site/src/data, and `make check` fails when it is stale, so a change
+# in the results reaches these path filters through site/.
+on:
+  pull_request:
+    paths:
+      - "site/**"
+      - ".github/workflows/site.yml"
+
+concurrency:
+  group: site-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  smoke:
+    name: make site-check
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: site/package-lock.json
+      - run: make site-check
