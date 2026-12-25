@@ -2479,8 +2479,9 @@ PostgreSQL often says so in the error's `HINT` and the catalog nearly always
 knows. This section asks whether the repairs are weak because the model
 cannot fix its SQL or because the message leaves that out.
 
-**The answer: naming the owning tables rescues more repairs than it breaks,
-but not by enough for the rule, so both settings stay off.** `+h+o` improved
+**The answer: naming the owning tables beside PostgreSQL's hint rescues more
+repairs than it breaks, but not by enough for the rule, so both settings stay
+off.** `+h+o` improved
 8 questions and worsened 3 (p = 0.23, *inconclusive*); PostgreSQL's hint
 alone changed 4 (*too few to tell*). The recordings also show a plainer
 cause: in 20 of the 45 chains the first repair is the statement that had just
@@ -2488,9 +2489,9 @@ failed, word for word, and none of those 20 ever runs.
 
 ### What was already known, with no model
 
-`uv run python -m eval.bird.repair hints` runs every recorded statement that
-failed on an unknown column (SQLSTATE 42703) again, on the databases `make
-bird` loads, and looks the missing name up in the catalog the agent sees (any
+`uv run python -m eval.bird.repair hints` runs every statement recorded before
+M16 that failed on an unknown column (SQLSTATE 42703) again, on the databases
+`make bird` loads, and looks the missing name up in the catalog the agent sees (any
 case). Raw output:
 [`eval/results/bird-repair-hints.json`](eval/results/bird-repair-hints.json).
 
@@ -2738,9 +2739,11 @@ the recorded repairs stand as the baseline. Raw output:
 [second](eval/results/bird-repair-control-2.json).
 
 **What this does not show.** One 7B model, greedy, on one benchmark; a
-stronger model may not repeat itself. The rule reads chains whose *first*
-draft names an unknown column. The settings also reach later failures, which
-the accuracy tables include and the rule does not.
+stronger model may not repeat itself. The owning tables never ran without the
+hint, so `+h+o` is the two together: the hint alone already improves 3 of its
+8 questions (46, 530, 637) and worsens 1 of its 3 (168). The rule reads chains
+whose *first* draft names an unknown column. The settings also reach later
+failures, which the accuracy tables include and the rule does not.
 
 ## To measure
 
