@@ -12,6 +12,7 @@ import pytest
 from eval.bird import repair
 from eval.bird.data import TRACKS
 from eval.bird.load import load_catalogs
+from eval.bird.recorded import load_executions
 from eval.bird.repair import (
     Chain,
     accuracy_by_question,
@@ -21,7 +22,7 @@ from eval.bird.repair import (
     resends,
     verdict,
 )
-from eval.bird.run import Prediction
+from eval.bird.run import EXECUTIONS, Prediction
 from tributary.agent.execute import ExecutionError
 from tributary.agent.planner import Attempt, PlanOutcome, SQLDraft
 from tributary.agent.repair import missing_column, owners
@@ -151,6 +152,16 @@ def test_the_committed_owners_follow_from_the_committed_catalogs() -> None:
         name = missing_column(ExecutionError("database", row["message"], "42703"))
         assert name is not None
         assert list(owners(catalogs[row["database"]], name)) == row["owners"]
+
+
+def test_the_hints_are_counted_on_the_statements_recorded_before_the_run() -> None:
+    """The run stored new failures beside them; asking again must not count those."""
+    counted = repair.counted_statements()
+    assert len(counted) == 48
+    assert {r["error"]["sqlstate"] for r in counted.values()} == {"42703"}
+    recorded = load_executions(EXECUTIONS).values()
+    failures = [r for r in recorded if r.get("error", {}).get("sqlstate") == "42703"]
+    assert len(failures) > len(counted)
 
 
 def test_the_committed_analysis_is_what_the_replay_gives() -> None:

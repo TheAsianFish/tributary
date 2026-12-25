@@ -388,8 +388,19 @@ def accuracy_by_question(
 # --- hints and owners, from PostgreSQL -----------------------------------------------------------
 
 
+def counted_statements() -> dict[str, dict[str, Any]]:
+    """The recorded executions the hints were counted on before the run, by key (Any: JSON).
+
+    The committed file names them. The run then recorded failures of its own in the same
+    store, and counting those too would change a number the rule was written from.
+    """
+    executions = load_executions(EXECUTIONS)
+    document = json.loads(HINTS.read_text("utf-8"))
+    return {s["key"]: executions[s["key"]] for s in document["statements"]}
+
+
 def count_hints() -> dict[str, Any]:
-    """Every recorded statement that failed on an unknown column, asked again (Any: JSON)."""
+    """Each statement of :func:`counted_statements`, asked again on PostgreSQL (Any: JSON)."""
     settings = get_settings()
     catalogs = load_catalogs()
     conninfo = bird_conninfo(settings, as_reader=True)
@@ -404,10 +415,8 @@ def count_hints() -> dict[str, Any]:
     with psycopg.connect(conninfo) as conn:
         version = conn.info.parameter_status("server_version")
     statements = []
-    for key, record in sorted(load_executions(EXECUTIONS).items()):
-        error = record.get("error")
-        if not error or error["sqlstate"] != UNDEFINED_COLUMN:
-            continue
+    for key, record in sorted(counted_statements().items()):
+        error = record["error"]
         try:
             executor.run(record["sql"])
         except ExecutionError as exc:
