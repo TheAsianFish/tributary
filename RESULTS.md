@@ -1434,8 +1434,9 @@ eval-warehouse` 25 / 40.
 qualified name that was not a column. That changed 51 of the 381 recorded
 model statements. All 51 were model typos, such as `T1.link_to_event` on the
 wrong table or `fe.edits` on `fct_edits`, which PostgreSQL had already
-refused with "column does not exist". That message, with its hint, is what
-the model repaired from. A name that is neither a column nor a callable
+refused with "column does not exist". That message is what the model repaired
+from (without PostgreSQL's hint, which the executor dropped: see
+[M16](#tell-the-repair-what-postgresql-said-m16)). A name that is neither a column nor a callable
 function cannot hide a call, so it is left to the database. The list
 (`tributary/agent/pg_functions.py`, 1,074 names) is generated from the
 server, and `make test-warehouse` fails if the server it runs against has a
@@ -2467,6 +2468,157 @@ same counts when repeated, so their times are one machine's on one day. And
 step order is the recorded clock's: Spark's own files are read by
 modification time, the other steps by the hook's or PostgreSQL's clock on
 the same host.
+
+## Tell the repair what PostgreSQL said (M16)
+
+When a draft fails, the planner sends the database's error back and asks for
+another query. 131 of the 562 recorded BIRD calls are such repairs, and they
+buy `full` one question in 100. Most follow a column that does not exist.
+The model was told only that, never which column does exist, although
+PostgreSQL often says so in the error's `HINT` and the catalog nearly always
+knows. This section asks whether the repairs are weak because the model
+cannot fix its SQL or because the message leaves that out.
+
+### What was already known, with no model
+
+`uv run python -m eval.bird.repair hints` runs every recorded statement that
+failed on an unknown column (SQLSTATE 42703) again, on the databases `make
+bird` loads, and looks the missing name up in the catalog the agent sees (any
+case). Raw output:
+[`eval/results/bird-repair-hints.json`](eval/results/bird-repair-hints.json).
+
+<!-- repair:hints -->
+| Distinct statements recorded with an unknown-column error | Count |
+|---|---:|
+| Asked again on PostgreSQL 17.11: same error | 48 |
+| PostgreSQL sends a hint | 15 |
+| A table in the catalog has a column of the missing name | 44 |
+| Both / neither | 15 / 4 |
+| Owning columns per owned statement, most | 5 |
+<!-- /repair:hints -->
+
+A hint is scarcer than an owner because PostgreSQL only looks at the tables
+the statement already reads. It can also mislead: for a missing `mtgocode` it
+suggests `cards.mtgoid`, while the column is in `sets`.
+
+### Fixed before any model call
+
+<!-- m16:prereg -->
+**The unit.** A chain is one distinct prompt under one prompt variant whose
+first draft fails on an unknown column. It *runs* when it ends in a statement
+PostgreSQL executes, within two repairs. The recorded `qwen2.5-coder:7b` runs
+(`full`, `full+a`, `full+v+f+a` on dev50 and holdout50, `bm25-k4` on dev50,
+both tracks) hold 45 chains on 27 questions; 20 run, and 25, on 17 questions,
+do not. Those runs are the baseline and are not re-run.
+
+**The two settings.** Both change the repair message only. `+h` adds a line
+`Hint: <PostgreSQL's hint>` after any database error that came with one.
+`+h+o` adds after that, for an unknown column, `A column of that name exists
+in: <schema.table.column, ...>.`, every table in the catalog with a column of
+that name in any case, quoted as SQL needs, at most 8. A repair about which
+nothing more is known sends the message it sends today and replays from the
+recordings.
+
+**The run.** `make eval PROVIDER=ollama MODEL=qwen2.5-coder:7b RECORD=1
+RESUME=1` with `VARIANTS=full+h,full+h+o,full+a+h,full+a+h+o,full+v+f+a+h,`
+`full+v+f+a+h+o` on `SUBSET=holdout50`, and those plus `bm25-k4+h,`
+`bm25-k4+h+o` on `SUBSET=dev50`: Ollama 0.40.6, model digest `dae161e27b0e`,
+temperature 0, seed 0, one request at a time.
+
+**The rule, for each setting against the recorded repairs.** A question
+improves when more of its chains run, and worsens when fewer do. The test is
+an exact two-sided sign test over the questions that changed.
+
+- Fewer than six questions changed: *too few to tell* (five that all agree
+  give p = 0.0625).
+- p < 0.05 with more improved than worsened: the setting *helps*. The other
+  way round: it *hurts*.
+- Anything else: *inconclusive*.
+
+The setting that helps becomes the default of `make eval`'s live run and of
+the product's agent; if both help, the one with the larger net gain, and the
+shorter message on a tie. If neither helps, both stay off. Execution accuracy
+is reported and has no vote.
+
+**What the counts already decide.** A question can only improve if a chain
+that fails today is told something new. PostgreSQL has a hint for a recorded
+failure in such chains on 5 questions, so `+h` alone cannot reach *helps*;
+what it can still show is harm, or that it is too little. The owning tables
+reach such chains on 16 of the 17.
+
+**The hypotheses.**
+
+1. `+h` changes too few questions to tell.
+2. `+h+o` makes at least one more chain run on 6 or more of the 17 questions,
+   and makes no question worse.
+3. Official execution accuracy moves by at most three questions in 100 for
+   each of `full`, `full+a` and `full+v+f+a` under `+h+o`, with no paired
+   p below 0.05.
+
+**The control.** The new repairs are answered on this machine and compared
+with repairs recorded on another day. Ten recorded repair requests (the
+smallest fingerprints) are asked again live first. If more than two come back
+with other SQL, the recorded chains' repairs are asked again too, and the
+comparison against that fresh baseline is reported beside the rule's.
+<!-- /m16:prereg -->
+
+### The chains, by question and by variant
+
+Chains that end in a statement that executes, within two repairs:
+
+<!-- repair:questions -->
+| Question | Subset | Chains | Run, as recorded |
+|---:|---|---:|---:|
+| 23 | dev50 | 2 | 1 |
+| 46 | holdout50 | 1 | 0 |
+| 62 | dev50 | 1 | 1 |
+| 77 | dev50 | 3 | 3 |
+| 83 | dev50 | 1 | 0 |
+| 168 | holdout50 | 1 | 1 |
+| 198 | dev50 | 2 | 1 |
+| 234 | holdout50 | 1 | 0 |
+| 405 | dev50 | 3 | 3 |
+| 469 | holdout50 | 1 | 1 |
+| 530 | dev50 | 3 | 1 |
+| 584 | holdout50 | 1 | 1 |
+| 637 | dev50 | 1 | 0 |
+| 779 | dev50 | 1 | 0 |
+| 915 | dev50 | 1 | 1 |
+| 1058 | dev50 | 2 | 0 |
+| 1144 | dev50 | 3 | 2 |
+| 1238 | holdout50 | 2 | 1 |
+| 1239 | holdout50 | 1 | 1 |
+| 1255 | holdout50 | 1 | 0 |
+| 1265 | dev50 | 1 | 0 |
+| 1281 | holdout50 | 1 | 1 |
+| 1302 | holdout50 | 3 | 0 |
+| 1404 | dev50 | 4 | 0 |
+| 1479 | holdout50 | 1 | 1 |
+| 1481 | holdout50 | 1 | 0 |
+| 1528 | holdout50 | 2 | 0 |
+| **27** | | **45** | **20** |
+<!-- /repair:questions -->
+
+<!-- repair:variants -->
+| Variant | Chains | Run, as recorded |
+|---|---:|---:|
+| `full` | 8 | 2 |
+| `bm25-k4` | 3 | 1 |
+| `full+a` | 17 | 7 |
+| `full+v+f+a` | 17 | 10 |
+<!-- /repair:variants -->
+
+### The settings, under the rule
+
+<!-- repair:rule -->
+Not run yet.
+<!-- /repair:rule -->
+
+### Execution accuracy
+
+<!-- repair:accuracy -->
+Not run yet.
+<!-- /repair:accuracy -->
 
 ## To measure
 

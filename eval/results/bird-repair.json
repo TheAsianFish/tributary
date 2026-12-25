@@ -1,0 +1,226 @@
+{
+ "chains": 45,
+ "questions": 27,
+ "never_run": 25,
+ "questions_never_run": 17,
+ "by_question": {
+  "23": {
+   "subset": "dev50",
+   "chains": 2,
+   "runs": {
+    "": 1
+   }
+  },
+  "46": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 0
+   }
+  },
+  "62": {
+   "subset": "dev50",
+   "chains": 1,
+   "runs": {
+    "": 1
+   }
+  },
+  "77": {
+   "subset": "dev50",
+   "chains": 3,
+   "runs": {
+    "": 3
+   }
+  },
+  "83": {
+   "subset": "dev50",
+   "chains": 1,
+   "runs": {
+    "": 0
+   }
+  },
+  "168": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 1
+   }
+  },
+  "198": {
+   "subset": "dev50",
+   "chains": 2,
+   "runs": {
+    "": 1
+   }
+  },
+  "234": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 0
+   }
+  },
+  "405": {
+   "subset": "dev50",
+   "chains": 3,
+   "runs": {
+    "": 3
+   }
+  },
+  "469": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 1
+   }
+  },
+  "530": {
+   "subset": "dev50",
+   "chains": 3,
+   "runs": {
+    "": 1
+   }
+  },
+  "584": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 1
+   }
+  },
+  "637": {
+   "subset": "dev50",
+   "chains": 1,
+   "runs": {
+    "": 0
+   }
+  },
+  "779": {
+   "subset": "dev50",
+   "chains": 1,
+   "runs": {
+    "": 0
+   }
+  },
+  "915": {
+   "subset": "dev50",
+   "chains": 1,
+   "runs": {
+    "": 1
+   }
+  },
+  "1058": {
+   "subset": "dev50",
+   "chains": 2,
+   "runs": {
+    "": 0
+   }
+  },
+  "1144": {
+   "subset": "dev50",
+   "chains": 3,
+   "runs": {
+    "": 2
+   }
+  },
+  "1238": {
+   "subset": "holdout50",
+   "chains": 2,
+   "runs": {
+    "": 1
+   }
+  },
+  "1239": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 1
+   }
+  },
+  "1255": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 0
+   }
+  },
+  "1265": {
+   "subset": "dev50",
+   "chains": 1,
+   "runs": {
+    "": 0
+   }
+  },
+  "1281": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 1
+   }
+  },
+  "1302": {
+   "subset": "holdout50",
+   "chains": 3,
+   "runs": {
+    "": 0
+   }
+  },
+  "1404": {
+   "subset": "dev50",
+   "chains": 4,
+   "runs": {
+    "": 0
+   }
+  },
+  "1479": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 1
+   }
+  },
+  "1481": {
+   "subset": "holdout50",
+   "chains": 1,
+   "runs": {
+    "": 0
+   }
+  },
+  "1528": {
+   "subset": "holdout50",
+   "chains": 2,
+   "runs": {
+    "": 0
+   }
+  }
+ },
+ "by_variant": {
+  "full": {
+   "chains": 8,
+   "runs": {
+    "": 2
+   }
+  },
+  "bm25-k4": {
+   "chains": 3,
+   "runs": {
+    "": 1
+   }
+  },
+  "full+a": {
+   "chains": 17,
+   "runs": {
+    "": 7
+   }
+  },
+  "full+v+f+a": {
+   "chains": 17,
+   "runs": {
+    "": 10
+   }
+  }
+ },
+ "arms": {},
+ "chosen": null,
+ "accuracy": []
+}

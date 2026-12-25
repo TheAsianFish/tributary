@@ -108,6 +108,7 @@ else
 		--tracks $(TRACKS) --subset $(SUBSET) $(if $(MODEL),--model $(MODEL)) $(if $(RECORD),--record) $(if $(RESUME),--resume)
 endif
 	uv run python -m eval.bird.report $(if $(filter fake,$(PROVIDER)),--check)
+	uv run python -m eval.bird.repair $(if $(filter fake,$(PROVIDER)),--check)
 
 eval-agree: ## Agreement of two prompt passes against correctness (offline; replays both passes)
 	uv run python -m eval.agree
