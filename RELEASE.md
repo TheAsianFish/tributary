@@ -39,6 +39,8 @@ an unrelated project); the import name and the command are `tributary`.
    https://theasianfish.github.io/tributary/. If the first push ran before the
    setting was changed, run it by hand: `gh workflow run pages.yml --ref main`.
    While the repository is private the workflow skips with a notice.
+   Done on 2026-12-25: the repository is public, the `Pages` run for the
+   showcase's merge succeeded and the page is live.
 
 ## Every release
 
