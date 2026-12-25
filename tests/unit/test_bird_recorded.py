@@ -112,6 +112,22 @@ def test_replay_reraises_a_recorded_error_with_identical_feedback(tmp_path: Path
     assert caught.value.feedback() == error.feedback()
 
 
+def test_the_hint_is_recorded_when_there_is_one_and_absent_otherwise(tmp_path: Path) -> None:
+    hint = 'Perhaps you meant to reference the column "t.name".'
+    with_hint = ExecutionError("database", 'column "nme" does not exist', "42703", hint)
+    record = to_record("db", SQL, with_hint)
+    assert record["error"]["hint"] == hint
+    with pytest.raises(ExecutionError) as caught:
+        ReplayExecutor({record["key"]: record}, "db").run(SQL)
+    assert caught.value.hint == hint
+    # Recordings from before the field existed, and errors without a hint, look the same.
+    plain = to_record("db", SQL, ExecutionError("database", "boom", "42703"))
+    assert set(plain["error"]) == {"kind", "message", "sqlstate"}
+    with pytest.raises(ExecutionError) as caught:
+        ReplayExecutor({plain["key"]: plain}, "db").run(SQL)
+    assert caught.value.hint is None
+
+
 def test_a_connection_error_is_raised_but_not_recorded(tmp_path: Path) -> None:
     outage = ExecutionError("connection", "refused")
     recorder = Recorder(tmp_path / "exec.jsonl.gz")

@@ -162,6 +162,10 @@ class Settings(BaseSettings):
     # whether the two passes returned the same rows (the answer is the first pass's).
     agent_second_pass: bool = False
     agent_max_repairs: int = Field(default=2, ge=0, le=5)
+    # Tell a repair PostgreSQL's hint, and which tables own a column that does not exist
+    # (RESULTS.md, M16).
+    agent_repair_hint: bool = False
+    agent_repair_owners: bool = False
     agent_row_cap: int = Field(default=1000, ge=1)
     agent_statement_timeout_ms: int = Field(default=10_000, ge=100)
     # Planner cost from EXPLAIN above which a query is refused before it runs: about

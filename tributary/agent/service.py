@@ -82,6 +82,9 @@ class Limits:
     # Ask again with another prompt variant (value hints, SECOND_PASS_EXAMPLES worked
     # examples) and report whether its rows agree; the answer stays the first pass's.
     second_pass: bool = False
+    # What a repair is told beyond the database's error (tributary/agent/repair.py).
+    repair_hint: bool = False
+    repair_owners: bool = False
 
 
 class Agent:
@@ -138,6 +141,8 @@ class Agent:
             row_cap=self.limits.row_cap,
             linker=linker_for(self.limits.linker, self.limits.link_k),
             context=context,
+            repair_hint=self.limits.repair_hint,
+            repair_owners=self.limits.repair_owners,
         )
 
     def planner(self) -> Planner | VotingPlanner:
@@ -362,6 +367,8 @@ def build_agent(settings: Settings, provider: Provider | None = None) -> Agent:
             examples=settings.agent_examples,
             votes=settings.agent_votes,
             second_pass=settings.agent_second_pass,
+            repair_hint=settings.agent_repair_hint,
+            repair_owners=settings.agent_repair_owners,
         ),
     )
 

@@ -43,6 +43,7 @@ from tributary.agent.provider import (
     Provider,
     Usage,
 )
+from tributary.agent.repair import repair_notes
 
 log = structlog.get_logger(__name__)
 
@@ -126,6 +127,8 @@ class Attempt:
     # The model call that produced this draft: what it cost and how long it took.
     usage: Usage = field(default_factory=Usage)
     model_ms: float = 0.0
+    # The database's error behind ``error``, when the database is what refused the draft.
+    failure: ExecutionError | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -178,9 +181,10 @@ def system_prompt(
     return rules.format(row_cap=row_cap, schema=catalog.render(relations))
 
 
-def repair_message(error: str) -> str:
+def repair_message(error: str, notes: Sequence[str] = ()) -> str:
+    """The user turn that asks for a repair: the error, then what else is known about it."""
     return (
-        f"That query did not work.\n{error}\n"
+        "\n".join(["That query did not work.", error, *notes]) + "\n"
         "Write a corrected query for the same question, as the same JSON object."
     )
 
@@ -202,6 +206,10 @@ class Planner:
         rules: str = RULES,
         linker: Callable[[str, Catalog], Link] | None = None,
         context: Sequence[Callable[[str], str]] = (),
+        # What a repair is told beyond the error (tributary/agent/repair.py): PostgreSQL's
+        # hint, and the catalog's tables that have a column of the missing name.
+        repair_hint: bool = False,
+        repair_owners: bool = False,
     ) -> None:
         self.provider = provider
         self.guard = guard
@@ -220,6 +228,8 @@ class Planner:
         # turn, ahead of the question, so the cached system prefix stays the same for
         # every question; with no blocks the turn is the bare question, as before.
         self.context = tuple(context)
+        self.repair_hint = repair_hint
+        self.repair_owners = repair_owners
 
     def user_message(self, question: str) -> str:
         blocks = [block.strip() for block in (c(question) for c in self.context)]
@@ -297,6 +307,7 @@ class Planner:
                 attempts.append(Attempt(draft, None, None, response.usage, response.latency_ms))
                 status = "unanswerable"
                 break
+            notes: tuple[str, ...] = ()
             guard = self.guard.check(draft.sql)
             if not guard.allowed:
                 error = "The query was blocked by the safety policy: " + "; ".join(guard.reasons)
@@ -317,8 +328,14 @@ class Planner:
                         )
                         raise
                     error = exc.feedback()
+                    notes = repair_notes(
+                        exc,
+                        self.catalog,
+                        hint=self.repair_hint,
+                        owning_tables=self.repair_owners,
+                    )
                     attempts.append(
-                        Attempt(draft, guard, error, response.usage, response.latency_ms)
+                        Attempt(draft, guard, error, response.usage, response.latency_ms, exc)
                     )
                     status = "failed"
                 else:
@@ -330,7 +347,7 @@ class Planner:
             log.info("planner.repair", attempt=n + 1, error=error[:200])
             messages += [
                 Message("assistant", response.text),
-                Message("user", repair_message(error)),
+                Message("user", repair_message(error, notes)),
             ]
         latency = (time.perf_counter() - started) * 1000
         last_error = attempts[-1].error if attempts and status != "answered" else None
